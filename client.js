@@ -157,12 +157,35 @@ window.__ModuleLoader__.load({
 
       function runAnalyze() {
         if (!anaPath.trim()) { setMsg(t('请填视频文件路径')); return; }
-        setBusy(true); setMsg('');
-        post('analyze', { file: anaPath.trim() })
-          .then(function (r) {
-            if (r && r.ok) setAna(r.result);
-            else setMsg((r && r.result && r.result.note) || (r && r.error) || '分析失败');
-          }).catch(function (e) { setMsg(String(e)); }).finally(function () { setBusy(false); });
+        setBusy(true); setMsg('分析中…（后台作业）');
+        post('analyze', { file: anaPath.trim() }).then(function (r) {
+          if (!r || !r.ok || !r.jobId) {
+            setMsg((r && r.result && r.result.note) || (r && r.error) || '分析失败');
+            setBusy(false);
+            return;
+          }
+          var jobId = r.jobId;
+          var tries = 0;
+          var MAX = 600; // ~700ms * 600 ≈ 7 分钟上限
+          function finish(ok, text) { if (ok) setAna(text); else setMsg(text); setBusy(false); }
+          function poll() {
+            get('job?id=' + encodeURIComponent(jobId)).then(function (j) {
+              if (j && j.status === 'running') {
+                if (tries++ < MAX) { setTimeout(poll, 700); return; }
+                setMsg('分析超时（作业仍在后台运行，可稍后重新查询）'); setBusy(false); return;
+              }
+              if (j && j.result) { finish(true, j.result); return; }
+              if (j && j.status === 'error') { finish(false, j.error || '分析失败'); return; }
+              // 尚未落盘 / 读取异常：有限次重试
+              if (tries++ < MAX) { setTimeout(poll, 700); return; }
+              finish(false, (j && j.error) || '分析失败');
+            }).catch(function (e) {
+              if (tries++ < MAX) { setTimeout(poll, 700); return; }
+              finish(false, String(e));
+            });
+          }
+          poll();
+        }).catch(function (e) { setMsg(String(e)); setBusy(false); });
       }
 
       function runDoctor(medium) {
@@ -249,7 +272,9 @@ window.__ModuleLoader__.load({
           .then(function (r) {
             if (!r || !r.ok) { setMsg((r && r.error) || '保存失败'); return; }
             setCur(r.project); setComp(r.completeness || comp);
-            setMsg(t('已保存') + ' · ' + t('完整度') + ' ' + ((r.completeness && r.completeness.score) || 0) + '%');
+            var skip = (r.skipped && r.skipped.length) || 0;
+            setMsg(t('已保存') + ' · ' + t('完整度') + ' ' + ((r.completeness && r.completeness.score) || 0) + '%'
+              + (skip ? (' · 跳过 ' + skip + ' 个已有人工值') : ''));
             loadList();
           }).catch(function (e) { setMsg(String(e)); }).finally(function () { setBusy(false); });
       }

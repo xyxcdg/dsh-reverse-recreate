@@ -67,10 +67,25 @@ P1 侦察取数  →  P2 逐维建档（全方位逆向）  →  P3 逐维复刻
   projects/<id>.json        项目档案（intake 增量合并）
   <id>.spec.md              1:1 复刻规格
   <id>.plan.md              工程性生产方案
+  jobs/<jobId>.json         后台分析作业状态（running/done/error，24h 后自动清理）
   logs/                     运行日志
 ```
 
 零外部 npm 依赖（仅 Node 内置模块）。重型媒体能力由 `rr_doctor` 检测的外部专业工具承担（用户自装，见「工具依赖哲学」）。
+
+### 档案置信度与覆盖保护
+
+每条维度存 `{ value, evidence, confidence }`，`confidence` 是加权完整度的依据：
+
+| confidence | 权重 | 含义 |
+| --- | --- | --- |
+| `stated` / `exact` / `high` | 1.0 | 人工陈述 / 精确取数 / 高可信（**受保护**） |
+| `evidence`（旧记录/未知） | 1.0 | 视为人工值 |
+| `medium` | 0.75 | 中等可信 |
+| `guess` / `low` / `推测` | 0.35 | 自动判类等启发式猜测 |
+
+**覆盖保护**：`rr_record` 写入时，若目标维度已有高可信人工值（权重 1.0），低可信写入（`guess/medium`…）会被**跳过**并在返回的 `skipped[]` 里列明原因（`existing-human-value`）；只有 `newW >= prevW`（如人工纠正人工、或显式 `force:true`）才覆盖。启发式自动判类（`rr_analyze` 写回）一律标 `guess` + 证据「analyze.js 自动判类（启发式）」，因此**永远不会冲掉你手填的值**。加权完整度 = Σ权重 / N（N=核心维度数），猜测维度的分数增量只有人工值的三分之一左右。
+
 
 ## 六、安装与注册（desktop profile）
 
@@ -84,13 +99,29 @@ P1 侦察取数  →  P2 逐维建档（全方位逆向）  →  P3 逐维复刻
 ## 七、自检
 
 ```bash
-node verify-core.mjs   # 纯逻辑：schema/项目管理/完整度/规格/DAG/方案/ffprobe/持久化
-node smoke.mjs         # 真 import：宿主 tools 定义 + 客户端 bundle 在假 window/React 里真跑 apply
+node verify-core.mjs        # 纯逻辑：schema/项目管理/完整度/规格/DAG/方案/ffprobe/持久化
+node smoke.mjs              # 真 import：宿主 tools 定义 + 客户端 bundle 在假 window/React 里真跑 apply
+node verify-routes.mjs      # 路由契约：假 ctx 起真 HTTP 服务，走完 202+jobId→轮询、doctor 缓存、429 上限、过期作业清理
+node verify-guard.mjs       # 覆盖保护：guess 不冲人工值、force 才覆盖、加权完整度增量
 ```
 
-两条都必须全绿（当前 `verify-core` = ALL PASS 457/457，`smoke` = 63/63）。
+四个脚本都随包发布、可直接在插件根目录运行。必须全绿（当前 `verify-core` = ALL PASS 457/457、`smoke` = 63/63、`verify-routes` = 27/27、`verify-guard` = 10/10）。
 
 ## 八、HTTP 路由（`/reverse-recreate`）
 
-只读：`GET /api/status`、`/api/schema`、`/api/doctor`（可带 `?medium=` 取单媒介切片与安装命令）、`/api/projects`、`/api/project?id=`、`/api/analyze?path=`（可带 `?sample=`）。
-写操作（需请求头 `X-RR: 1` 防 CSRF）：`POST /api/project`、`/api/record`、`/api/set`、`/api/spec`、`/api/plan`、`/api/probe`、`/api/analyze`。
+只读（GET）：`/api/status`（含 `mountState` 挂载自检：tools 数量 / routes 是否注册）、`/api/schema`、`/api/doctor`（可带 `?medium=` 取单媒介切片与安装命令；**探测结果带 60s TTL 缓存 + 并发去重**，因为 `detectAll()` 要逐个 spawn 外部工具、耗时数秒，不能每次请求都重跑）、`/api/projects`、`/api/project?id=`、`/api/analyze?path=`（**异步**，见下）、`/api/job?id=`（轮询作业结果）。
+
+写操作（POST，需请求头 `X-RR: 1` 防 CSRF）：`/api/project`、`/api/record`（返回 `recorded`/`unknown`/`skipped`）、`/api/set`、`/api/spec`、`/api/plan`、`/api/probe`、`/api/analyze`。
+
+### 异步分析作业（`/api/analyze` → `/api/job`）
+
+长活（ffprobe/ffmpeg 分析大文件可达数分钟）**绝不在 webServer 线程里同步跑**——否则一次分析会把同进程所有路由一起冻住。流程：
+
+```
+POST/GET /api/analyze  →  202 { ok:true, jobId, status:"running" }   （立即返回，不阻塞）
+GET  /api/job?id=<jobId>  →  { ok, status:"running"|"done"|"error", jobId, result?, error? }
+```
+
+- 作业状态落 `state/jobs/<jobId>.json`，由 `lib/job-runner.mjs` 子进程写入（零依赖、原子写）。
+- 并发上限 `MAX_LIVE_JOBS = 4`：超限返回 `429`（防 fork 炸弹）。
+- 作业文件保留 24h，自动清理（`JOB_KEEP_MAX = 200` 兜底）。

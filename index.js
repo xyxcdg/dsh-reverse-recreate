@@ -5,16 +5,49 @@
  * - 向 webServer 注册 /reverse-recreate 前缀路由，供前端档案面板读写
  *
  * 设计纪律：
- *  - 零依赖（只 import 自己的 lib/core.js），不 import 任何 dsh 内部包 → profile 解析不到也不炸。
+ *  - 零依赖（只 import 自己的 lib/*.js 与 Node 内置模块），不 import 任何 dsh 内部包 → profile 解析不到也不炸。
  *  - resilientMount：任一挂载失败只吞掉自己，绝不抛出去让宿主记 "1 required plugin did not activate"。
  *  - 写操作必须带自定义头 X-RR: 1（挡掉任意网页 CSRF）。
+ *  - 长活（ffprobe/ffmpeg 分析）不在 webServer 线程里跑：路由落 job 文件 + spawn 子进程，立即返回 202 + jobId，
+ *    前端轮询 GET /api/job?id= 取结果。否则一次分析会把同进程所有路由一起冻住数分钟。
  */
+import fs from 'node:fs';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { toolDefinitions, api } from './lib/core.js';
+import { toolDefinitions, api, ROOT } from './lib/core.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PREFIX = '/reverse-recreate';
+const JOB_DIR = path.join(ROOT, 'state', 'jobs');
+const JOB_RUNNER = path.join(__dirname, 'lib', 'job-runner.mjs');
+const MAX_LIVE_JOBS = 4;        // 同时运行的子进程作业上限（防 fork 炸弹）
+const JOB_MAX_AGE_MS = 24 * 3600 * 1000; // 作业文件保留 24h
+const JOB_KEEP_MAX = 200;        // 无论如何最多保留 200 个作业文件
+
+// 挂载自检状态（/api/status 回读，方便确认 tools/routes 真挂上了）
+const mountState = { tools: 0, routes: false };
+
+// 环境探测缓存：detectAll 会对 21 个工具逐个 spawnSync 探版本（冷启可达数十秒），
+// 直接在 webServer 线程里跑会冻住同进程所有路由。这里做 TTL 缓存 + 并发去重，
+// 让面板反复刷新只在真正过期时付一次代价。
+const DOCTOR_TTL_MS = 60 * 1000;
+let doctorCache = null;   // { at, report }
+let doctorInflight = null;
+async function getDoctorReport() {
+  if (doctorCache && Date.now() - doctorCache.at < DOCTOR_TTL_MS) return doctorCache.report;
+  if (doctorInflight) return doctorInflight;
+  doctorInflight = (async () => {
+    try {
+      const report = await api.detectAll();
+      doctorCache = { at: Date.now(), report };
+      return report;
+    } finally {
+      doctorInflight = null;
+    }
+  })();
+  return doctorInflight;
+}
 
 function sendJson(res, status, payload) {
   try {
@@ -30,36 +63,267 @@ function sendJson(res, status, payload) {
 
 function readBody(req, limit = 2 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
-    let total = 0;
+    let size = 0;
     const chunks = [];
     req.on('data', (c) => {
-      total += c.length;
-      if (total > limit) { reject(new Error('请求体过大')); try { req.destroy(); } catch { /* ignore */ } return; }
+      size += c.length;
+      if (size > limit) { reject(new Error('请求体过大')); try { req.destroy(); } catch { /* ignore */ } return; }
       chunks.push(c);
     });
     req.on('end', () => {
-      const raw = Buffer.concat(chunks).toString('utf8');
+      const raw = Buffer.concat(chunks).toString('utf8').trim();
       if (!raw) return resolve({});
       try { resolve(JSON.parse(raw)); } catch (e) { reject(new Error('JSON 解析失败: ' + e.message)); }
     });
-    req.on('error', reject);
+    req.on('error', (e) => reject(e));
   });
 }
 
 function qs(url) {
-  const i = url.indexOf('?');
   const out = {};
-  if (i < 0) return out;
-  const sp = new URLSearchParams(url.slice(i + 1));
-  for (const [k, v] of sp.entries()) out[k] = v;
+  try {
+    const i = url.indexOf('?');
+    if (i < 0) return out;
+    const sp = new URLSearchParams(url.slice(i + 1));
+    for (const [k, v] of sp.entries()) out[k] = v;
+  } catch { /* ignore */ }
   return out;
 }
 
 function stripPrefix(url) {
-  const u = url.split('?')[0];
+  const u = (url || '').split('?')[0] || '';
   if (u.startsWith(PREFIX)) return u.slice(PREFIX.length) || '/';
-  return u;
+  return u || '/';
 }
+
+function nowIso() { return new Date().toISOString(); }
+
+function pluginVersion() {
+  try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version || '0.0.0'; }
+  catch { return '0.0.0'; }
+}
+
+/* ------------------------------ 后台分析作业 ------------------------------ */
+
+function ensureJobDir() {
+  try { fs.mkdirSync(JOB_DIR, { recursive: true }); } catch { /* ignore */ }
+}
+
+function jobPath(id) { return path.join(JOB_DIR, id + '.json'); }
+
+// 列表化作业文件（带 mtime），供清理与并发计数复用
+function listJobFiles() {
+  let names = [];
+  try { names = fs.readdirSync(JOB_DIR).filter((n) => n.endsWith('.json')); } catch { return []; }
+  const out = [];
+  for (const n of names) {
+    try { out.push({ name: n, mtimeMs: fs.statSync(path.join(JOB_DIR, n)).mtimeMs }); }
+    catch { /* 已消失 */ }
+  }
+  return out;
+}
+
+// 保留策略：删超过 24h 的；仍超量则按最旧删到 JOB_KEEP_MAX
+function pruneJobs() {
+  const now = Date.now();
+  const files = listJobFiles();
+  for (const f of files) {
+    if (now - f.mtimeMs > JOB_MAX_AGE_MS) { try { fs.unlinkSync(path.join(JOB_DIR, f.name)); } catch { /* ignore */ } }
+  }
+  const kept = files.filter((f) => now - f.mtimeMs <= JOB_MAX_AGE_MS).sort((a, b) => a.mtimeMs - b.mtimeMs);
+  if (kept.length > JOB_KEEP_MAX) {
+    for (const f of kept.slice(0, kept.length - JOB_KEEP_MAX)) {
+      try { fs.unlinkSync(path.join(JOB_DIR, f.name)); } catch { /* ignore */ }
+    }
+  }
+}
+
+// 统计「仍在跑」的作业：status=running 且 mtime 在 5 分钟内（更老的视为僵尸，不计入、由 prune 回收）
+function liveRunningCount() {
+  const now = Date.now();
+  let n = 0;
+  for (const f of listJobFiles()) {
+    if (now - f.mtimeMs > 5 * 60 * 1000) continue;
+    try {
+      const j = JSON.parse(fs.readFileSync(path.join(JOB_DIR, f.name), 'utf8'));
+      if (j && j.status === 'running') n += 1;
+    } catch { /* ignore */ }
+  }
+  return n;
+}
+
+function newJobId() {
+  return 'j' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+}
+
+function writeJobFile(id, obj) {
+  const f = jobPath(id);
+  const tmp = f + '.tmp-' + process.pid;
+  fs.writeFileSync(tmp, JSON.stringify(obj, null, 2), 'utf8');
+  fs.renameSync(tmp, f);
+}
+
+/**
+ * 落 job 文件并 spawn 子进程去跑分析；返回 jobId。
+ * 子进程起不来或异常退出（且尚未写结果）时，退回同步跑一次，保证有结果。
+ */
+function startAnalyzeJob(file, sample) {
+  ensureJobDir();
+  pruneJobs();
+  if (liveRunningCount() >= MAX_LIVE_JOBS) {
+    return { limited: true, max: MAX_LIVE_JOBS };
+  }
+  const id = newJobId();
+  const base = { id, status: 'running', file, sample: sample == null ? null : sample, createdAt: nowIso() };
+  writeJobFile(id, base);
+
+  let settled = false;
+  const fallback = () => {
+    if (settled) return;
+    settled = true;
+    // 子进程已经写过终态就不再覆盖
+    try {
+      const cur = JSON.parse(fs.readFileSync(jobPath(id), 'utf8'));
+      if (cur && cur.status && cur.status !== 'running') return;
+    } catch { /* 读不到就继续兜底 */ }
+    try {
+      const r = api.analyzeFile(file, { sample });
+      writeJobFile(id, {
+        ...base,
+        status: r && r.ok ? 'done' : 'error',
+        result: r,
+        error: r && !r.ok ? (r.note || '分析失败') : undefined,
+        startedAt: nowIso(),
+        finishedAt: nowIso(),
+      });
+    } catch (e) {
+      writeJobFile(id, { ...base, status: 'error', error: String((e && e.message) || e), finishedAt: nowIso() });
+    }
+  };
+
+  try {
+    const child = spawn(process.execPath, [JOB_RUNNER, jobPath(id)], {
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      stdio: 'ignore',
+      detached: true,
+      windowsHide: true,
+    });
+    child.on('error', fallback);
+    child.on('exit', (code) => { if (code !== 0) fallback(); });
+    child.unref();
+  } catch (e) {
+    fallback();
+  }
+  return { jobId: id };
+}
+
+function readJobOutcome(id) {
+  if (!id || !/^[A-Za-z0-9_-]{1,40}$/.test(id)) {
+    return { status: 400, payload: { ok: false, error: '缺少或非法 id' } };
+  }
+  let job;
+  try { job = JSON.parse(fs.readFileSync(jobPath(id), 'utf8')); }
+  catch { return { status: 404, payload: { ok: false, error: '作业不存在' } }; }
+  const out = { ok: job.status !== 'error', status: job.status || 'running', jobId: id };
+  if (job.result !== undefined) out.result = job.result;
+  if (job.error) out.error = job.error;
+  if (job.createdAt) out.createdAt = job.createdAt;
+  if (job.startedAt) out.startedAt = job.startedAt;
+  if (job.finishedAt) out.finishedAt = job.finishedAt;
+  return { status: 200, payload: out };
+}
+
+/* ------------------------------ 路由表 ------------------------------ */
+// 每个 handler 返回 { status, payload }；async 亦可。
+
+const GET_ROUTES = {
+  '/api/status': () => ({
+    status: 200,
+    payload: {
+      ok: true,
+      plugin: 'reverse-recreate',
+      version: pluginVersion(),
+      media: api.MEDIUM_LIST,
+      mount: { tools: mountState.tools, routes: mountState.routes },
+    },
+  }),
+
+  '/api/schema': (q) => {
+    if (!q.medium) return { status: 200, payload: { ok: true, list: api.MEDIUM_LIST, schemas: pickList() } };
+    return { status: 200, payload: { ok: true, schema: api.getSchema(q.medium) } };
+  },
+
+  '/api/doctor': async (q) => {
+    const report = await getDoctorReport();
+    if (q.medium) {
+      const slice = api.sliceMedium(report, q.medium);
+      return { status: 200, payload: { ok: true, report, slice, install: api.installScript(report, q.medium) } };
+    }
+    return { status: 200, payload: { ok: true, report } };
+  },
+
+  '/api/projects': () => ({ status: 200, payload: { ok: true, projects: api.listProjects() } }),
+
+  '/api/project': (q) => {
+    if (!q.id) return { status: 400, payload: { ok: false, error: '缺少 id' } };
+    const p = api.getProject(q.id);
+    return { status: 200, payload: { ok: true, project: p, completeness: api.completeness(p) } };
+  },
+
+  // 分析入队（异步作业），立即回 jobId；前端轮询 /api/job
+  '/api/analyze': (q) => {
+    if (!q.path) return { status: 400, payload: { ok: false, error: '缺少 path' } };
+    const r = startAnalyzeJob(q.path, q.sample ? Number(q.sample) : undefined);
+    if (r.limited) {
+      return { status: 429, payload: { ok: false, error: `同时运行的分析作业已达上限（${r.max}），请等前一个跑完再试` } };
+    }
+    return { status: 202, payload: { ok: true, jobId: r.jobId, status: 'running' } };
+  },
+
+  '/api/job': (q) => readJobOutcome(q.id),
+};
+
+const POST_ROUTES = {
+  '/api/project': (b) => {
+    const p = api.newProject({ name: b.name, medium: b.medium, reference: b.reference, notes: b.notes });
+    return { status: 200, payload: { ok: true, project: p, schema: api.getSchema(p.medium), completeness: api.completeness(p) } };
+  },
+
+  '/api/record': (b) => {
+    const r = api.recordValues(b.project, b.values || {}, { levels: b.levels, force: !!b.force });
+    return { status: 200, payload: { ok: true, project: r.project, completeness: r.completeness, recorded: r.recorded, unknown: r.unknown, skipped: r.skipped || [] } };
+  },
+
+  '/api/set': (b) => {
+    const p = api.setProject(b.project, { name: b.name, notes: b.notes, reference: b.reference, status: b.status });
+    return { status: 200, payload: { ok: true, project: p } };
+  },
+
+  '/api/spec': (b) => {
+    const r = api.generateSpec(b.project);
+    return { status: 200, payload: { ok: true, path: r.path, markdown: r.markdown, completeness: r.completeness } };
+  },
+
+  '/api/plan': (b) => {
+    const r = api.generatePlan(b.project);
+    return { status: 200, payload: { ok: true, path: r.path, markdown: r.markdown, taskCount: r.taskCount, order: r.order } };
+  },
+
+  '/api/probe': (b) => {
+    const facts = api.probeFile(b.file, b.medium);
+    return { status: 200, payload: { ok: true, facts } };
+  },
+
+  // 分析入队（异步作业）
+  '/api/analyze': (b) => {
+    if (!b.file) return { status: 400, payload: { ok: false, error: '缺少 file' } };
+    const r = startAnalyzeJob(b.file, b.sample);
+    if (r.limited) {
+      return { status: 429, payload: { ok: false, error: `同时运行的分析作业已达上限（${r.max}），请等前一个跑完再试` } };
+    }
+    return { status: 202, payload: { ok: true, jobId: r.jobId, status: 'running' } };
+  },
+};
 
 async function handle(req, res) {
   const route = stripPrefix(req.url || '');
@@ -67,82 +331,23 @@ async function handle(req, res) {
   const method = (req.method || 'GET').toUpperCase();
 
   try {
-    // —— 只读 GET ——
     if (method === 'GET') {
-      if (route === '/api/status') {
-        return sendJson(res, 200, {
-          ok: true,
-          plugin: 'reverse-recreate',
-          media: api.MEDIUM_LIST,
-          version: 1,
-        });
-      }
-      if (route === '/api/schema') {
-        if (!query.medium) {
-          return sendJson(res, 200, { ok: true, list: api.MEDIUM_LIST, schemas: pickList() });
-        }
-        return sendJson(res, 200, { ok: true, schema: api.getSchema(query.medium) });
-      }
-      if (route === '/api/doctor') {
-        const report = await api.detectAll();
-        if (query.medium) {
-          const slice = api.sliceMedium(report, query.medium);
-          return sendJson(res, 200, { ok: true, report, slice, install: api.installScript(report, query.medium) });
-        }
-        return sendJson(res, 200, { ok: true, report });
-      }
-      if (route === '/api/projects') {
-        return sendJson(res, 200, { ok: true, projects: api.listProjects() });
-      }
-      if (route === '/api/project') {
-        if (!query.id) return sendJson(res, 400, { ok: false, error: '缺少 id' });
-        const p = api.getProject(query.id);
-        return sendJson(res, 200, { ok: true, project: p, completeness: api.completeness(p) });
-      }
-      if (route === '/api/analyze') {
-        if (!query.path) return sendJson(res, 400, { ok: false, error: '缺少 path' });
-        const result = await api.analyzeFile(query.path, { sample: query.sample ? Number(query.sample) : undefined });
-        return sendJson(res, 200, { ok: result.ok, result });
-      }
-      return sendJson(res, 404, { ok: false, error: '未知路由 ' + route });
+      const h = GET_ROUTES[route];
+      if (!h) return sendJson(res, 404, { ok: false, error: '未知路由 ' + route });
+      const out = await h(query);
+      return sendJson(res, out.status, out.payload);
     }
 
-    // —— 写操作：必须带 X-RR: 1 ——
     if (method === 'POST') {
+      // 写操作：必须带 X-RR: 1（挡掉任意网页 CSRF）
       if (req.headers['x-rr'] !== '1') {
         return sendJson(res, 403, { ok: false, error: '写操作需要请求头 X-RR: 1' });
       }
       const body = await readBody(req);
-      if (route === '/api/project') {
-        const p = api.newProject({ name: body.name, medium: body.medium, reference: body.reference, notes: body.notes });
-        return sendJson(res, 200, { ok: true, project: p, schema: api.getSchema(p.medium), completeness: api.completeness(p) });
-      }
-      if (route === '/api/record') {
-        const r = api.recordValues(body.project, body.values || {}, { levels: body.levels });
-        return sendJson(res, 200, { ok: true, project: r.project, completeness: r.completeness, recorded: r.recorded, unknown: r.unknown });
-      }
-      if (route === '/api/set') {
-        const p = api.setProject(body.project, { name: body.name, notes: body.notes, reference: body.reference, status: body.status });
-        return sendJson(res, 200, { ok: true, project: p });
-      }
-      if (route === '/api/spec') {
-        const r = api.generateSpec(body.project);
-        return sendJson(res, 200, { ok: true, path: r.path, markdown: r.markdown, completeness: r.completeness });
-      }
-      if (route === '/api/plan') {
-        const r = api.generatePlan(body.project);
-        return sendJson(res, 200, { ok: true, path: r.path, markdown: r.markdown, taskCount: r.taskCount, order: r.order });
-      }
-      if (route === '/api/probe') {
-        const facts = api.probeFile(body.file, body.medium);
-        return sendJson(res, 200, { ok: true, facts });
-      }
-      if (route === '/api/analyze') {
-        if (!body.file) return sendJson(res, 400, { ok: false, error: '缺少 file' });
-        const result = await api.analyzeFile(body.file, { sample: body.sample });
-        return sendJson(res, 200, { ok: result.ok, result });
-      }
-      return sendJson(res, 404, { ok: false, error: '未知写路由 ' + route });
+      const h = POST_ROUTES[route];
+      if (!h) return sendJson(res, 404, { ok: false, error: '未知写路由 ' + route });
+      const out = await h(body, query);
+      return sendJson(res, out.status, out.payload);
     }
 
     return sendJson(res, 405, { ok: false, error: '不支持的方法 ' + method });
@@ -185,14 +390,17 @@ export function apply(ctx) {
   resilientMount(ctx, 'tools', (scope) => {
     const reg = scope.tools;
     if (!reg || typeof reg.register !== 'function') return;
-    for (const def of toolDefinitions) reg.register(def);
-    try { console.error('[reverse-recreate] tools-registered ' + toolDefinitions.length); } catch { /* ignore */ }
+    let n = 0;
+    for (const def of toolDefinitions) { reg.register(def); n += 1; }
+    mountState.tools = n;
+    try { console.error('[reverse-recreate] tools-registered ' + n); } catch { /* ignore */ }
   });
 
   resilientMount(ctx, 'webServer', (scope) => {
     const ws = scope.webServer;
     if (!ws || typeof ws.register !== 'function') return;
     ws.register({ kind: 'prefix', path: PREFIX, handler: handle });
+    mountState.routes = true;
     try { console.error('[reverse-recreate] routes-registered ' + PREFIX); } catch { /* ignore */ }
   });
 }
