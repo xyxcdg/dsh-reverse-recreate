@@ -1,0 +1,491 @@
+/**
+ * Client half of @local/reverse-recreate —— 「逆向复刻工坊」档案面板。
+ *
+ * 侧栏一项 + 对应 main 面板：
+ *  - 项目列表 / 新建项目（选媒介）
+ *  - 打开项目后按媒介的「全方位逆向维度表」逐维填写（值 + 依据）
+ *  - 完整度进度条；一键生成 1:1 复刻规格 / 工程性生产方案，面板内预览
+ *
+ * 数据与动作全部走宿主半同源路由 /reverse-recreate/api/*（写操作带 X-RR:1）。
+ * 文案 key 直接用中文原文，缺翻译时回退 key，中文环境永不白屏。
+ */
+window.__ModuleLoader__.load({
+  id: '@local/reverse-recreate',
+  factory(require) {
+    const React = require('react');
+    const h = React.createElement;
+
+    const NS = 'reverse-recreate';
+    const PANEL_ID = 'reverse-recreate';
+    const API = '/reverse-recreate/api/';
+
+    const EN = {
+      $locale: 'en',
+      '逆向复刻工坊': 'Reverse-Recreate Studio',
+      '从参考成品逆向出 1:1 复刻规格与工程方案': 'Reverse a reference into a 1:1 spec and production plan',
+      '刷新': 'Refresh',
+      '新建项目': 'New project',
+      '项目名': 'Project name',
+      '媒介': 'Medium',
+      '参考来源': 'Reference',
+      '创建': 'Create',
+      '项目列表': 'Projects',
+      '还没有项目': 'No projects yet',
+      '打开': 'Open',
+      '完整度': 'Completeness',
+      '核心维度': 'Core dimensions',
+      '状态': 'Status',
+      '返回列表': 'Back',
+      '全方位逆向维度（逐维填写：值 + 依据）': 'Reverse-engineering dimensions',
+      '维度': 'Dimension',
+      '提取值': 'Extracted value',
+      '依据/取证': 'Evidence',
+      '待补': 'todo',
+      '核心': 'core',
+      '保存档案': 'Save',
+      '生成 1:1 复刻规格': 'Generate spec',
+      '生成工程性生产方案': 'Generate plan',
+      '规格预览': 'Spec preview',
+      '方案预览': 'Plan preview',
+      '已保存': 'Saved',
+      '未填写任何维度': 'Nothing filled yet',
+      '处理中…': 'Working…',
+      '角色分工': 'Roles',
+      '复刻工具链': 'Toolchain',
+      '工具链体检': 'Toolchain check',
+      '检查依赖': 'Check',
+      '就绪': 'READY',
+      '降级可用': 'DEGRADED',
+      '阻断': 'BLOCKED',
+      '缺失': 'missing',
+      '一键安装命令': 'Install command',
+      '外部专业工具为用户自装依赖，插件只检测与指引': 'External pro tools are user-installed; the plugin only detects and guides',
+      '全部就绪': 'All ready',
+      '成片分析（判类 + 取证）': 'Footage analysis (classify + evidence)',
+      '视频文件绝对路径': 'Absolute video path',
+      '分析': 'Analyze',
+      'ffprobe 元数据 + 切点/镜长 + 画面抽样 + 音频 → 类型判定与置信度': 'ffprobe metadata + cuts/shot-len + frame sampling + audio → genre & confidence',
+      '置信度': 'confidence',
+      '降级': 'degraded',
+      '请填视频文件路径': 'Enter a video path',
+    };
+
+    /* ------------------------------------------------------------ styles */
+    const page = {
+      height: '100%', overflowY: 'auto', boxSizing: 'border-box',
+      padding: '20px 24px 40px', background: 'var(--dsw-alias-bg-base)',
+      color: 'var(--dsw-alias-label-primary)', fontSize: 13, lineHeight: 1.55,
+    };
+    const head = { display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap', marginBottom: 4 };
+    const h1 = { fontSize: 16, fontWeight: 600, margin: 0 };
+    const sub = { color: 'var(--dsw-alias-label-secondary)', fontSize: 12 };
+    const card = {
+      border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 10,
+      padding: '12px 14px', marginTop: 14, background: 'var(--dsw-alias-bg-l1)',
+    };
+    const cardTitle = { fontSize: 13, fontWeight: 600, margin: '0 0 8px' };
+    const row = { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' };
+    const btn = {
+      height: 28, padding: '0 12px', borderRadius: 6, cursor: 'pointer',
+      border: '1px solid var(--dsw-alias-border-l2)', background: 'var(--dsw-alias-bg-base)',
+      color: 'var(--dsw-alias-label-primary)', fontSize: 12,
+    };
+    const btnPrimary = { ...btn, background: 'var(--dsw-alias-brand-primary)', color: '#fff', borderColor: 'transparent' };
+    const btnSmall = { ...btn, height: 24, padding: '0 8px', fontSize: 11 };
+    const input = {
+      boxSizing: 'border-box', width: '100%', padding: '6px 8px', borderRadius: 6, fontSize: 12,
+      border: '1px solid var(--dsw-alias-border-l2)', background: 'var(--dsw-alias-bg-base)',
+      color: 'var(--dsw-alias-label-primary)', fontFamily: 'inherit',
+    };
+    const mono = { ...input, fontFamily: 'ui-monospace, Consolas, monospace' };
+    const chip = (color) => ({
+      display: 'inline-flex', alignItems: 'center', gap: 4, padding: '1px 8px',
+      borderRadius: 999, fontSize: 11, border: '1px solid ' + color, color: color,
+    });
+    const GREEN = '#2f9e44';
+    const AMBER = '#e08b00';
+    const BLUE = '#2b6cb0';
+    const pre = {
+      margin: '6px 0 0', padding: '8px 10px', borderRadius: 6, maxHeight: 340, overflow: 'auto',
+      background: 'var(--dsw-alias-bg-base)', border: '1px solid var(--dsw-alias-border-l1)',
+      fontFamily: 'ui-monospace, Consolas, monospace', fontSize: 11.5, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+    };
+    const bar = (pct) => {
+      const p = Math.max(0, Math.min(100, pct || 0));
+      const color = p >= 100 ? GREEN : (p >= 50 ? AMBER : BLUE);
+      return h('div', { style: { height: 8, borderRadius: 5, background: 'var(--dsw-alias-border-l1)', overflow: 'hidden', minWidth: 120, flex: 1 } },
+        h('div', { style: { width: p + '%', height: '100%', background: color } }));
+    };
+
+    /* ------------------------------------------------------------ helpers */
+    function post(path, body) {
+      return fetch(API + path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'X-RR': '1' },
+        body: JSON.stringify(body || {}),
+      }).then(function (r) { return r.json(); });
+    }
+    function get(path) {
+      return fetch(API + path).then(function (r) { return r.json(); });
+    }
+
+    /* ------------------------------------------------------------ panel */
+    function Panel(props) {
+      const t = (props && props.t) || function (k) { return k; };
+      const [boot, setBoot] = React.useState(false);
+      const [projects, setProjects] = React.useState([]);
+      const [media, setMedia] = React.useState([]);
+      const [busy, setBusy] = React.useState(false);
+      const [msg, setMsg] = React.useState('');
+
+      // 新建表单
+      const [form, setForm] = React.useState({ name: '', medium: 'design', reference: '' });
+
+      // 当前项目
+      const [cur, setCur] = React.useState(null);          // project json
+      const [schema, setSchema] = React.useState(null);    // 该媒介 schema
+      const [comp, setComp] = React.useState({ score: 0, filled: 0, total: 0, missing: [] });
+      const [vals, setVals] = React.useState({});          // dimId -> {value,evidence}
+      const [preview, setPreview] = React.useState({ kind: '', md: '', path: '' });
+
+      // 工具链体检
+      const [doctor, setDoctor] = React.useState(null);    // {report,slice,install} | null
+
+      // 成片分析
+      const [anaPath, setAnaPath] = React.useState('');
+      const [ana, setAna] = React.useState(null);          // analyzeFile 结果 | null
+
+      function runAnalyze() {
+        if (!anaPath.trim()) { setMsg(t('请填视频文件路径')); return; }
+        setBusy(true); setMsg('');
+        post('analyze', { file: anaPath.trim() })
+          .then(function (r) {
+            if (r && r.ok) setAna(r.result);
+            else setMsg((r && r.result && r.result.note) || (r && r.error) || '分析失败');
+          }).catch(function (e) { setMsg(String(e)); }).finally(function () { setBusy(false); });
+      }
+
+      function runDoctor(medium) {
+        setBusy(true); setMsg('');
+        get('doctor' + (medium ? ('?medium=' + encodeURIComponent(medium)) : ''))
+          .then(function (r) {
+            if (r && r.ok) setDoctor(r);
+            else setMsg((r && r.error) || '体检失败');
+          }).catch(function (e) { setMsg(String(e)); }).finally(function () { setBusy(false); });
+      }
+
+      function loadList() {
+        setBusy(true);
+        get('projects').then(function (r) {
+          if (r && r.ok) setProjects(r.projects || []);
+          else setMsg((r && r.error) || '加载失败');
+        }).catch(function (e) { setMsg(String(e)); }).finally(function () { setBusy(false); });
+      }
+
+      React.useEffect(function () {
+        if (boot) return;
+        setBoot(true);
+        get('status').then(function (r) {
+          if (r && r.ok) setMedia(r.media || []);
+        }).catch(function () {});
+        loadList();
+      }, [boot]);
+
+      function createProject() {
+        if (!form.name.trim()) { setMsg('请填项目名'); return; }
+        setBusy(true); setMsg('');
+        post('project', { name: form.name, medium: form.medium, reference: form.reference })
+          .then(function (r) {
+            if (!r || !r.ok) { setMsg((r && r.error) || '创建失败'); return; }
+            setForm({ name: '', medium: form.medium, reference: '' });
+            openProject(r.project.id);
+            loadList();
+          }).catch(function (e) { setMsg(String(e)); }).finally(function () { setBusy(false); });
+      }
+
+      function openProject(id) {
+        setBusy(true); setMsg('');
+        Promise.all([get('project?id=' + encodeURIComponent(id))])
+          .then(function (arr) {
+            const r = arr[0];
+            if (!r || !r.ok) { setMsg((r && r.error) || '打不开项目'); return; }
+            setCur(r.project);
+            setComp(r.completeness || { score: 0, filled: 0, total: 0, missing: [] });
+            setPreview({ kind: '', md: '', path: '' });
+            // 取 schema
+            return get('schema?medium=' + encodeURIComponent(r.project.medium)).then(function (s) {
+              if (s && s.ok) setSchema(s.schema);
+              // 初始化编辑缓冲
+              const buf = {};
+              const intake = r.project.intake || {};
+              for (const k of Object.keys(intake)) buf[k] = { value: intake[k].value || '', evidence: intake[k].evidence || '' };
+              setVals(buf);
+            });
+          }).catch(function (e) { setMsg(String(e)); }).finally(function () { setBusy(false); });
+      }
+
+      function setVal(dimId, field, v) {
+        setVals(function (prev) {
+          const n = Object.assign({}, prev);
+          n[dimId] = Object.assign({ value: '', evidence: '' }, n[dimId] || {});
+          n[dimId][field] = v;
+          return n;
+        });
+      }
+
+      function saveRecords() {
+        if (!cur) return;
+        // 只提交非空项
+        const out = {};
+        for (const k of Object.keys(vals)) {
+          const o = vals[k] || {};
+          const v = (o.value || '').trim();
+          const ev = (o.evidence || '').trim();
+          if (v || ev) out[k] = { value: v, evidence: ev, confidence: ev ? 'evidence' : 'stated' };
+        }
+        if (!Object.keys(out).length) { setMsg(t('未填写任何维度')); return; }
+        setBusy(true); setMsg('');
+        post('record', { project: cur.id, values: out })
+          .then(function (r) {
+            if (!r || !r.ok) { setMsg((r && r.error) || '保存失败'); return; }
+            setCur(r.project); setComp(r.completeness || comp);
+            setMsg(t('已保存') + ' · ' + t('完整度') + ' ' + ((r.completeness && r.completeness.score) || 0) + '%');
+            loadList();
+          }).catch(function (e) { setMsg(String(e)); }).finally(function () { setBusy(false); });
+      }
+
+      function gen(kind) {
+        if (!cur) return;
+        setBusy(true); setMsg('');
+        post(kind === 'spec' ? 'spec' : 'plan', { project: cur.id })
+          .then(function (r) {
+            if (!r || !r.ok) { setMsg((r && r.error) || '生成失败'); return; }
+            setPreview({ kind: kind, md: r.markdown || '', path: r.path || '' });
+            if (kind === 'plan' && r.project) setCur(r.project);
+            loadList();
+          }).catch(function (e) { setMsg(String(e)); }).finally(function () { setBusy(false); });
+      }
+
+      /* -------- 列表视图 -------- */
+      if (!cur) {
+        return h('div', { style: page },
+          h('div', { style: head },
+            h('h1', { style: h1 }, t('逆向复刻工坊')),
+            h('span', { style: sub }, t('从参考成品逆向出 1:1 复刻规格与工程方案')),
+            busy ? h('span', { style: chip(AMBER) }, t('处理中…')) : null,
+          ),
+          msg ? h('div', { style: { ...sub, marginTop: 6 } }, msg) : null,
+
+          h('div', { style: card },
+            h('div', { style: cardTitle }, t('新建项目')),
+            h('div', { style: row },
+              h('input', {
+                style: { ...input, flex: '2 1 180px' }, placeholder: t('项目名'),
+                value: form.name, onChange: function (e) { setForm({ ...form, name: e.target.value }); },
+              }),
+              h('select', {
+                style: { ...input, flex: '1 1 120px' }, value: form.medium,
+                onChange: function (e) { setForm({ ...form, medium: e.target.value }); },
+              }, (media.length ? media : ['design']).map(function (m) {
+                const id = typeof m === 'string' ? m : m.id;
+                const label = typeof m === 'string' ? m : (m.icon ? m.icon + ' ' : '') + m.label;
+                return h('option', { key: id, value: id }, label);
+              })),
+              h('input', {
+                style: { ...input, flex: '2 1 180px' }, placeholder: t('参考来源'),
+                value: form.reference, onChange: function (e) { setForm({ ...form, reference: e.target.value }); },
+              }),
+              h('button', { style: btnPrimary, onClick: createProject, disabled: busy }, t('创建')),
+              h('button', { style: btn, onClick: loadList, disabled: busy }, t('刷新')),
+            ),
+          ),
+
+          h('div', { style: card },
+            h('div', { style: { ...row, justifyContent: 'space-between' } },
+              h('div', { style: cardTitle }, t('工具链体检')),
+              h('button', { style: btnSmall, onClick: function () { runDoctor(''); }, disabled: busy }, t('检查依赖')),
+            ),
+            h('div', { style: { ...sub, marginBottom: 6 } }, t('外部专业工具为用户自装依赖，插件只检测与指引')),
+            !doctor
+              ? h('div', { style: sub }, '—')
+              : h('div', {},
+                  Object.keys(doctor.report.media || {}).map(function (mid) {
+                    const info = doctor.report.media[mid];
+                    const found = (media || []).filter(function (x) { return x && x.id === mid; })[0];
+                    const mlabel = found ? ((found.icon ? found.icon + ' ' : '') + found.label) : mid;
+                    const st = info.status;
+                    const col = st === 'READY' ? GREEN : (st === 'DEGRADED' ? AMBER : '#c92a2a');
+                    const stName = st === 'READY' ? t('就绪') : (st === 'DEGRADED' ? t('降级可用') : t('阻断'));
+                    const miss = [].concat(info.missingRequired || [], info.missingRecommended || []);
+                    return h('div', { key: mid, style: { ...row, padding: '6px 0', borderTop: '1px solid var(--dsw-alias-border-l1)' } },
+                      h('span', { style: { minWidth: 120, fontWeight: 600 } }, mlabel),
+                      h('span', { style: chip(col) }, stName),
+                      h('span', { style: { ...sub, flex: 1 } }, miss.length ? (t('缺失') + '：' + miss.join(', ')) : t('全部就绪')),
+                      h('button', { style: btnSmall, onClick: function () { runDoctor(mid); } }, t('一键安装命令')),
+                    );
+                  }),
+                  (doctor.install && typeof doctor.install === 'string') ? h('pre', { style: pre }, doctor.install) : null,
+                ),
+          ),
+
+          h('div', { style: card },
+            h('div', { style: cardTitle }, t('成片分析（判类 + 取证）')),
+            h('div', { style: row },
+              h('input', {
+                style: { ...input, flex: '1 1 320px' }, placeholder: t('视频文件绝对路径'),
+                value: anaPath, onChange: function (e) { setAnaPath(e.target.value); },
+              }),
+              h('button', { style: btnPrimary, onClick: runAnalyze, disabled: busy || !anaPath.trim() }, t('分析')),
+            ),
+            h('div', { style: { ...sub, marginBottom: 6 } }, t('ffprobe 元数据 + 切点/镜长 + 画面抽样 + 音频 → 类型判定与置信度')),
+            !ana
+              ? h('div', { style: sub }, '—')
+              : (function () {
+                  const c = ana.classification || { verdict: '未识别', confidence: 0, scores: [], evidence: [] };
+                  const f = ana.features || {};
+                  const cfpct = Math.round((c.confidence || 0) * 1000) / 10;
+                  const bits = [
+                    f.durationSec ? ('时长 ' + f.durationSec.toFixed(1) + 's') : null,
+                    f.width ? (f.width + '×' + f.height) : null,
+                    f.cpm != null ? (f.cpm + ' 切/分') : null,
+                    f.medianShotSec != null ? ('中位镜长 ' + f.medianShotSec + 's') : null,
+                    f.bpm ? ('BPM≈' + f.bpm) : null,
+                  ].filter(Boolean).join(' ｜ ');
+                  return h('div', {},
+                    h('div', { style: row },
+                      h('span', { style: chip(BLUE) }, c.verdict),
+                      h('span', { style: sub }, t('置信度') + ' ' + cfpct + '%'),
+                      h('div', { style: { width: 140 } }, bar(Math.round(cfpct))),
+                    ),
+                    bits ? h('div', { style: { ...sub, marginTop: 4 } }, bits) : null,
+                    (c.evidence && c.evidence.length)
+                      ? h('ul', { style: { margin: '6px 0', paddingLeft: 18 } }, c.evidence.map(function (e, i) { return h('li', { key: i, style: sub }, e); }))
+                      : null,
+                    (f.palette && f.palette.length)
+                      ? h('div', { style: { ...row, marginTop: 4 } }, f.palette.map(function (p, i) {
+                          return h('span', { key: i, title: p.hex, style: { display: 'inline-block', width: 22, height: 22, borderRadius: 4, background: p.hex, border: '1px solid var(--dsw-alias-border-l2)' } });
+                        }))
+                      : null,
+                    (ana.notes && ana.notes.length)
+                      ? h('div', { style: { ...sub, marginTop: 4 } }, t('降级') + '：' + ana.notes.join('；'))
+                      : null,
+                  );
+                })(),
+          ),
+
+          h('div', { style: card },
+            h('div', { style: cardTitle }, t('项目列表') + '（' + projects.length + '）'),
+            projects.length === 0
+              ? h('div', { style: sub }, t('还没有项目'))
+              : h('div', {}, projects.map(function (p) {
+                  return h('div', {
+                    key: p.id, style: { ...row, padding: '8px 0', borderTop: '1px solid var(--dsw-alias-border-l1)' },
+                  },
+                    h('div', { style: { minWidth: 180, flex: '1 1 200px' } },
+                      h('div', { style: { fontWeight: 600 } }, p.name),
+                      h('div', { style: sub }, p.id + ' · ' + (p.mediumLabel || p.medium) + ' · ' + p.status),
+                    ),
+                    h('div', { style: { width: 160 } }, bar(p.completeness)),
+                    h('span', { style: sub }, (p.completeness || 0) + '%'),
+                    h('button', { style: btnSmall, onClick: function () { openProject(p.id); } }, t('打开')),
+                  );
+                })),
+          ),
+        );
+      }
+
+      /* -------- 详情视图 -------- */
+      const dims = (schema && schema.dimensions) || [];
+      const missingSet = {};
+      (comp.missing || []).forEach(function (m) { missingSet[m.id] = true; });
+
+      return h('div', { style: page },
+        h('div', { style: head },
+          h('button', { style: btnSmall, onClick: function () { setCur(null); setSchema(null); setPreview({ kind: '', md: '', path: '' }); loadList(); } }, '← ' + t('返回列表')),
+          h('h1', { style: h1 }, cur.name),
+          h('span', { style: chip(BLUE) }, (cur.mediumLabel || cur.medium)),
+          h('span', { style: sub }, cur.status),
+          busy ? h('span', { style: chip(AMBER) }, t('处理中…')) : null,
+        ),
+        msg ? h('div', { style: { ...sub, marginTop: 6 } }, msg) : null,
+
+        h('div', { style: { ...card, ...row } },
+          h('span', { style: cardTitle }, t('完整度')),
+          bar(comp.score),
+          h('span', { style: sub }, (comp.score || 0) + '% · ' + t('核心维度') + ' ' + (comp.filled || 0) + '/' + (comp.total || 0)),
+        ),
+
+        schema ? h('div', { style: card },
+          h('div', { style: cardTitle }, t('全方位逆向维度（逐维填写：值 + 依据）')),
+          h('div', {}, dims.map(function (d) {
+            const v = vals[d.id] || { value: '', evidence: '' };
+            const missing = missingSet[d.id];
+            return h('div', { key: d.id, style: { padding: '8px 0', borderTop: '1px solid var(--dsw-alias-border-l1)' } },
+              h('div', { style: { ...row, marginBottom: 4 } },
+                h('span', { style: { fontWeight: 600 } }, d.name),
+                d.core ? h('span', { style: chip(BLUE) }, '★ ' + t('核心')) : null,
+                missing ? h('span', { style: chip(AMBER) }, t('待补')) : null,
+                h('span', { style: sub }, d.id),
+              ),
+              h('div', { style: sub, marginBottom: 4 }, d.guide + (d.tool ? '　〔' + d.tool + '〕' : '')),
+              h('div', { style: row },
+                h('input', {
+                  style: { ...input, flex: '2 1 220px' }, placeholder: t('提取值'),
+                  value: v.value, onChange: function (e) { setVal(d.id, 'value', e.target.value); },
+                }),
+                h('input', {
+                  style: { ...input, flex: '1 1 160px' }, placeholder: t('依据/取证'),
+                  value: v.evidence, onChange: function (e) { setVal(d.id, 'evidence', e.target.value); },
+                }),
+              ),
+            );
+          })),
+          h('div', { style: { ...row, marginTop: 12 } },
+            h('button', { style: btnPrimary, onClick: saveRecords, disabled: busy }, t('保存档案')),
+            h('button', { style: btn, onClick: function () { gen('spec'); }, disabled: busy }, t('生成 1:1 复刻规格')),
+            h('button', { style: btn, onClick: function () { gen('plan'); }, disabled: busy }, t('生成工程性生产方案')),
+          ),
+          comp.missing && comp.missing.length
+            ? h('div', { style: { ...sub, marginTop: 8 } }, '仍缺核心维度：' + comp.missing.map(function (m) { return m.name; }).join('、'))
+            : null,
+        ) : h('div', { style: sub }, '…'),
+
+        preview.md ? h('div', { style: card },
+          h('div', { style: cardTitle },
+            (preview.kind === 'spec' ? t('规格预览') : t('方案预览')) +
+            (preview.path ? ' · ' + preview.path : '')),
+          h('pre', { style: pre }, preview.md),
+        ) : null,
+      );
+    }
+
+    /* ------------------------------------------------------------ icon */
+    function Icon() {
+      return h('svg', { viewBox: '0 0 64 64', width: 20, height: 20, 'aria-hidden': true, style: { display: 'block' } },
+        h('rect', { x: 4, y: 4, width: 56, height: 56, rx: 16, fill: '#7048e8' }),
+        h('path', {
+          d: 'M42 16l6 6-18 18-8 2 2-8z', fill: 'none', stroke: '#fff', strokeWidth: 3.2,
+          strokeLinecap: 'round', strokeLinejoin: 'round',
+        }),
+        h('path', { d: 'M20 44h24', stroke: '#fff', strokeWidth: 3.2, strokeLinecap: 'round' }));
+    }
+
+    return {
+      inject: ['slots'],
+      apply(ctx) {
+        const locale = typeof ctx.get === 'function' ? ctx.get('locale') : undefined;
+        if (locale && typeof locale.register === 'function') {
+          try { locale.register(NS, { zh: {}, en: EN }); } catch (e) { /* 字典缺失不影响面板 */ }
+        }
+        ctx.slots.inject('main', function () {
+          return ctx.slots.register({ name: 'main', key: PANEL_ID, locale: NS }, Panel);
+        });
+        ctx.slots.inject('sidebar.panellist', function () {
+          return ctx.slots.register({
+            name: 'sidebar.panellist', id: PANEL_ID, order: 41, label: '逆向复刻工坊', locale: NS,
+          }, Icon);
+        });
+      },
+    };
+  },
+});

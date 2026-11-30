@@ -1,0 +1,27 @@
+{
+  "name": "@local/reverse-recreate",
+  "version": "1.0.0",
+  "private": true,
+  "description": "逆向复刻工坊：对设计/剪辑/建模/文档/音乐等参考成品做全方位逆向拆解（宏观→中观→微观），生成 1:1 复刻规格与工程性生产方案，并把团队角色映射成单 agent 可执行的 4 阶段任务 DAG；带档案面板。",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./lib/*": "./lib/*"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib/*.js",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-ui-conversation"]
+    }
+  }
+}
