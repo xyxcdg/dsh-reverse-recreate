@@ -68,6 +68,26 @@ window.__ModuleLoader__.load({
       '置信度': 'confidence',
       '降级': 'degraded',
       '请填视频文件路径': 'Enter a video path',
+      '素材溯源（识别来源）': 'Provenance (identify source)',
+      '音频或视频文件绝对路径': 'Absolute audio/video path',
+      '溯源': 'Trace',
+      '音频频谱指纹 / 视频画面指纹 → 识别作品、版本与所在时间段': 'Audio spectral fingerprint / video frame fingerprint → title, version and time range',
+      '识别结果': 'Identification',
+      '作品': 'Work',
+      '版本': 'Version',
+      '片段/时间码': 'Segments / timecode',
+      '命中参考库': 'matched reference',
+      '在线识别': 'online',
+      '本地指纹': 'local fingerprint',
+      '未命中参考库（给出可测特征；建库或接在线代理可给出身份）': 'No library hit (measurable features given; enroll or online proxy yields identity)',
+      '参考库（用于比对的已知素材）': 'Reference library (known media for matching)',
+      '参考库为空': 'Reference library empty',
+      '登记参考': 'Enroll reference',
+      '删除': 'Delete',
+      '请填文件路径': 'Enter a file path',
+      '溯源中…（后台作业）': 'Tracing… (background job)',
+      '已登记': 'Enrolled',
+      '已删除': 'Deleted',
     };
 
     /* ------------------------------------------------------------ styles */
@@ -155,6 +175,74 @@ window.__ModuleLoader__.load({
       const [anaPath, setAnaPath] = React.useState('');
       const [ana, setAna] = React.useState(null);          // analyzeFile 结果 | null
 
+      // 素材溯源
+      const [tracePath, setTracePath] = React.useState('');
+      const [trace, setTrace] = React.useState(null);      // traceFile 结果 | null
+      const [refs, setRefs] = React.useState([]);          // 参考库列表
+      const [enroll, setEnroll] = React.useState({ file: '', title: '', artist: '', work: '', version: '', kind: '' });
+
+      function pollJob(jobId, onOk, onErr) {
+        var tries = 0;
+        var MAX = 600;
+        function poll() {
+          get('job?id=' + encodeURIComponent(jobId)).then(function (j) {
+            if (j && j.status === 'running') {
+              if (tries++ < MAX) { setTimeout(poll, 700); return; }
+              onErr('作业超时（仍在后台运行，可稍后重查）'); return;
+            }
+            if (j && j.status === 'error') { onErr(j.error || (j.result && j.result.error) || '作业失败'); return; }
+            if (j && j.result && j.result.ok !== false) { onOk(j.result); return; }
+            if (j && j.result) { onErr((j.result.error || j.result.note) || '溯源失败'); return; }
+            if (tries++ < MAX) { setTimeout(poll, 700); return; }
+            onErr((j && j.error) || '作业失败');
+          }).catch(function (e) {
+            if (tries++ < MAX) { setTimeout(poll, 700); return; }
+            onErr(String(e));
+          });
+        }
+        poll();
+      }
+
+      function runTrace() {
+        if (!tracePath.trim()) { setMsg(t('请填文件路径')); return; }
+        setBusy(true); setMsg(t('溯源中…（后台作业）'));
+        post('trace', { file: tracePath.trim() }).then(function (r) {
+          if (!r || !r.ok || !r.jobId) {
+            setMsg((r && (r.error || (r.result && r.result.note))) || '溯源失败'); setBusy(false); return;
+          }
+          pollJob(r.jobId, function (res) { setTrace(res); setMsg(''); setBusy(false); },
+            function (e) { setMsg(e); setBusy(false); });
+        }).catch(function (e) { setMsg(String(e)); setBusy(false); });
+      }
+
+      function loadRefs() {
+        get('refs').then(function (r) { if (r && r.ok) setRefs(r.refs || []); })
+          .catch(function () {});
+      }
+
+      function doEnroll() {
+        if (!enroll.file.trim() || !enroll.title.trim()) { setMsg('登记需填文件路径与作品名'); return; }
+        setBusy(true); setMsg('');
+        post('enroll', {
+          file: enroll.file.trim(), title: enroll.title.trim(),
+          artist: enroll.artist.trim(), work: enroll.work.trim(),
+          version: enroll.version.trim(), kind: enroll.kind.trim(),
+        }).then(function (r) {
+          if (!r || !r.ok) { setMsg((r && (r.error || (r.result && r.result.error))) || '登记失败'); return; }
+          setMsg(t('已登记') + '：' + (r.record && r.record.title || enroll.title));
+          setEnroll({ file: '', title: '', artist: '', work: '', version: '', kind: '' });
+          loadRefs();
+        }).catch(function (e) { setMsg(String(e)); }).finally(function () { setBusy(false); });
+      }
+
+      function delRef(id) {
+        setBusy(true); setMsg('');
+        post('ref-del', { id: id }).then(function (r) {
+          if (!r || !r.ok) { setMsg((r && r.error) || '删除失败'); return; }
+          setMsg(t('已删除')); loadRefs();
+        }).catch(function (e) { setMsg(String(e)); }).finally(function () { setBusy(false); });
+      }
+
       function runAnalyze() {
         if (!anaPath.trim()) { setMsg(t('请填视频文件路径')); return; }
         setBusy(true); setMsg('分析中…（后台作业）');
@@ -212,6 +300,7 @@ window.__ModuleLoader__.load({
           if (r && r.ok) setMedia(r.media || []);
         }).catch(function () {});
         loadList();
+        loadRefs();
       }, [boot]);
 
       function createProject() {
@@ -396,6 +485,92 @@ window.__ModuleLoader__.load({
                       : null,
                   );
                 })(),
+          ),
+
+          h('div', { style: card },
+            h('div', { style: cardTitle }, t('素材溯源（识别来源）')),
+            h('div', { style: row },
+              h('input', {
+                style: { ...input, flex: '1 1 320px' }, placeholder: t('音频或视频文件绝对路径'),
+                value: tracePath, onChange: function (e) { setTracePath(e.target.value); },
+              }),
+              h('button', { style: btnPrimary, onClick: runTrace, disabled: busy || !tracePath.trim() }, t('溯源')),
+            ),
+            h('div', { style: { ...sub, marginBottom: 6 } }, t('音频频谱指纹 / 视频画面指纹 → 识别作品、版本与所在时间段')),
+            !trace
+              ? h('div', { style: sub }, '—')
+              : (function () {
+                  const idn = trace.identification || {};
+                  const conf = Math.round((idn.confidence || 0) * 1000) / 10;
+                  function fmt(s) {
+                    if (s == null) return '—';
+                    const m = Math.floor(s / 60), ss = Math.round((s % 60) * 10) / 10;
+                    return (m > 0 ? (m + ':' + (ss < 10 ? '0' : '')) : '') + ss + 's';
+                  }
+                  const segs = trace.segments || [];
+                  return h('div', {},
+                    h('div', { style: row },
+                      h('span', { style: chip(idn.title ? GREEN : AMBER) },
+                        idn.title ? ((idn.title || '') + (idn.artist ? (' · ' + idn.artist) : '')) : t('未命中参考库（给出可测特征；建库或接在线代理可给出身份）')),
+                      idn.version ? h('span', { style: chip(BLUE) }, t('版本') + '：' + idn.version) : null,
+                      h('span', { style: sub }, t('置信度') + ' ' + conf + '%'),
+                      h('span', { style: sub }, '· ' + (idn.method === 'online' ? t('在线识别') : t('本地指纹'))),
+                      trace.kind ? h('span', { style: sub }, '· ' + trace.kind) : null,
+                    ),
+                    segs.length
+                      ? h('div', { style: { marginTop: 6 } },
+                          h('div', { style: sub }, t('片段/时间码') + '：'),
+                          h('ul', { style: { margin: '2px 0', paddingLeft: 18 } }, segs.map(function (sg, i) {
+                            const txt = (sg.startSec != null)
+                              ? (fmt(sg.startSec) + ' – ' + fmt(sg.endSec) + '　' + t('命中参考库') + ' ' + fmt(sg.refStartSec != null ? sg.refStartSec : sg.startSec)
+                                + (sg.matchConfidence != null ? ('　conf ' + (Math.round(sg.matchConfidence * 1000) / 10) + '%') : ''))
+                              : (fmt(sg.queryStartSec) + ' – ' + fmt(sg.queryEndSec) + '　' + t('命中参考库')
+                                + ' ' + fmt(sg.refStartSec) + ' – ' + fmt(sg.refEndSec));
+                            return h('li', { key: i, style: sub }, txt);
+                          })))
+                      : null,
+                    (function () {
+                      const a = trace.audio || {}, v = trace.video || {};
+                      const bits = [
+                        a.hashCount != null ? ('指纹点 ' + a.hashCount) : null,
+                        a.bpm != null ? ('BPM≈' + a.bpm) : null,
+                        v.scenes != null ? ('场景 ' + v.scenes) : null,
+                        (trace.meta && trace.meta.durationSec) ? ('时长 ' + Math.round(trace.meta.durationSec) + 's') : null,
+                      ].filter(Boolean).join('　');
+                      return bits ? h('div', { style: { ...sub, marginTop: 4 } }, bits) : null;
+                    })(),
+                    (trace.notes && trace.notes.length)
+                      ? h('div', { style: { ...sub, marginTop: 4 } }, t('降级') + '：' + trace.notes.join('；'))
+                      : null,
+                  );
+                })(),
+          ),
+
+          h('div', { style: card },
+            h('div', { style: { ...row, justifyContent: 'space-between' } },
+              h('div', { style: cardTitle }, t('参考库（用于比对的已知素材）') + '（' + refs.length + '）'),
+              h('button', { style: btnSmall, onClick: loadRefs, disabled: busy }, t('刷新')),
+            ),
+            h('div', { style: row },
+              h('input', { style: { ...input, flex: '2 1 220px' }, placeholder: t('音频或视频文件绝对路径'),
+                value: enroll.file, onChange: function (e) { setEnroll({ ...enroll, file: e.target.value }); } }),
+              h('input', { style: { ...input, flex: '1 1 120px' }, placeholder: t('作品'),
+                value: enroll.title, onChange: function (e) { setEnroll({ ...enroll, title: e.target.value }); } }),
+              h('input', { style: { ...input, flex: '1 1 100px' }, placeholder: t('艺术家'),
+                value: enroll.artist, onChange: function (e) { setEnroll({ ...enroll, artist: e.target.value }); } }),
+              h('button', { style: btnPrimary, onClick: doEnroll, disabled: busy || !enroll.file.trim() || !enroll.title.trim() }, t('登记参考')),
+            ),
+            refs.length === 0
+              ? h('div', { style: { ...sub, marginTop: 6 } }, t('参考库为空'))
+              : h('div', {}, refs.map(function (rf) {
+                  return h('div', { key: rf.id, style: { ...row, padding: '6px 0', borderTop: '1px solid var(--dsw-alias-border-l1)' } },
+                    h('div', { style: { flex: '1 1 220px' } },
+                      h('div', { style: { fontWeight: 600 } }, (rf.title || rf.id) + (rf.artist ? (' · ' + rf.artist) : '')),
+                      h('div', { style: sub }, [rf.id, rf.kind, rf.version, (rf.durationSec ? (Math.round(rf.durationSec) + 's') : null)].filter(Boolean).join(' · ')),
+                    ),
+                    h('button', { style: btnSmall, onClick: function () { delRef(rf.id); }, disabled: busy }, t('删除')),
+                  );
+                })),
           ),
 
           h('div', { style: card },

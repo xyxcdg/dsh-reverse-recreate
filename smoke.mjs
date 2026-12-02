@@ -6,7 +6,7 @@ const ok = (c, m) => { if (c) pass++; else { fail++; fails.push(m); console.erro
 const host = await import('./index.js');
 ok(typeof host.apply === 'function', 'index.js 导出 apply 函数');
 const core = await import('./lib/core.js');
-ok(Array.isArray(core.toolDefinitions) && core.toolDefinitions.length === 8, 'toolDefinitions 有 8 个工具');
+ok(Array.isArray(core.toolDefinitions) && core.toolDefinitions.length === 9, 'toolDefinitions 有 9 个工具');
 const doctor = core.toolDefinitions.find((d) => d.name === 'rr_doctor');
 ok(!!doctor, '存在 rr_doctor 工具');
 ok(doctor && typeof doctor.description === 'string' && doctor.description.length > 0, 'rr_doctor 有 description');

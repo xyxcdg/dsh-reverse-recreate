@@ -64,7 +64,7 @@ async function waitJob(id, maxTry = 240, interval = 500) {
 const results = [];
 function chk(name, cond, extra) { results.push([name, !!cond, extra]); console.log((cond ? '✓ ' : '✗ ') + name + (extra ? ' ' + extra : '')); }
 
-chk('tools 注册数为 8', captured.tools.length === 8, '=' + captured.tools.length + ' [' + captured.tools.join(',') + ']');
+chk('tools 注册数为 9', captured.tools.length === 9, '=' + captured.tools.length + ' [' + captured.tools.join(',') + ']');
 chk('rr_analyze 已注册', captured.tools.includes('rr_analyze'));
 
 // 1. status 自检
@@ -72,7 +72,7 @@ let r = await hit('GET', '/api/status');
 let st = null; try { st = JSON.parse(r.body); } catch {}
 chk('GET /api/status 200', r.status === 200, 'st=' + r.status);
 chk('status 带 version', st && typeof st.version === 'string' && st.version.length > 0, st && st.version);
-chk('status 带 mount 自检', st && st.mount && st.mount.tools === 8 && st.mount.routes === true, st && JSON.stringify(st.mount));
+chk('status 带 mount 自检', st && st.mount && st.mount.tools === 9 && st.mount.routes === true, st && JSON.stringify(st.mount));
 
 // 2. schema
 r = await hit('GET', '/api/schema');
@@ -137,9 +137,33 @@ if (j && j.jobId) {
   chk('POST analyze result.ok', w.job && w.job.result && w.job.result.ok === true);
 }
 
+// 7b. POST 真溯源 -> 202 -> 轮询（trace 作业）
+r = await hit('POST', '/api/trace', { file: SAMPLE });
+j = null; try { j = JSON.parse(r.body); } catch {}
+chk('POST /api/trace 202', r.status === 202, 'st=' + r.status);
+chk('POST trace 返回 jobId', j && j.ok === true && typeof j.jobId === 'string', j && j.jobId);
+if (j && j.jobId) {
+  const w = await waitJob(j.jobId);
+  chk('POST trace 作业 done', !w.timeout && w.job && w.job.status === 'done', w.job && w.job.status);
+  chk('POST trace result.ok', w.job && w.job.result && w.job.result.ok === true);
+  chk('POST trace 带 kind', w.job && w.job.result && typeof w.job.result.kind === 'string', w.job && w.job.result && w.job.result.kind);
+}
+
 // 8. 未知路由
 r = await hit('GET', '/api/nope');
 chk('未知 GET 404', r.status === 404, 'st=' + r.status);
+
+// 8b. 素材溯源路由（校验路径，不依赖样本）
+r = await hit('GET', '/api/refs');
+let refsJ = null; try { refsJ = JSON.parse(r.body); } catch {}
+chk('GET /api/refs 200', r.status === 200 && refsJ && refsJ.ok === true, 'st=' + r.status);
+chk('refs 返回数组', refsJ && Array.isArray(refsJ.refs), refsJ && typeof refsJ.refs);
+r = await hit('POST', '/api/trace', {});
+chk('POST /api/trace 缺 file 400', r.status === 400 && r.body.includes('file'), 'st=' + r.status);
+r = await hit('POST', '/api/enroll', {});
+chk('POST /api/enroll 缺 file 400', r.status === 400 && r.body.includes('file'), 'st=' + r.status);
+r = await hit('POST', '/api/ref-del', {});
+chk('POST /api/ref-del 缺 id 400', r.status === 400 && r.body.includes('id'), 'st=' + r.status);
 
 // 9. 并发上限 429 + 过期作业清理
 const JOB_DIR = path.join(__dirname, 'state', 'jobs');

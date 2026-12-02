@@ -164,17 +164,18 @@ function writeJobFile(id, obj) {
 }
 
 /**
- * 落 job 文件并 spawn 子进程去跑分析；返回 jobId。
- * 子进程起不来或异常退出（且尚未写结果）时，退回同步跑一次，保证有结果。
+ * 落 job 文件并 spawn 子进程去跑；返回 { jobId } 或 { limited }。
+ * type: 'analyze'（默认，通用分析）| 'trace'（素材溯源）
+ * 子进程起不来或异常退出（且尚未写结果）时，退回同步/直接跑一次，保证有结果。
  */
-function startAnalyzeJob(file, sample) {
+function startJob({ type = 'analyze', file, sample = null, opts = null }) {
   ensureJobDir();
   pruneJobs();
   if (liveRunningCount() >= MAX_LIVE_JOBS) {
     return { limited: true, max: MAX_LIVE_JOBS };
   }
   const id = newJobId();
-  const base = { id, status: 'running', file, sample: sample == null ? null : sample, createdAt: nowIso() };
+  const base = { id, status: 'running', type, file, sample: sample == null ? null : sample, opts: opts || undefined, createdAt: nowIso() };
   writeJobFile(id, base);
 
   let settled = false;
@@ -186,19 +187,32 @@ function startAnalyzeJob(file, sample) {
       const cur = JSON.parse(fs.readFileSync(jobPath(id), 'utf8'));
       if (cur && cur.status && cur.status !== 'running') return;
     } catch { /* 读不到就继续兜底 */ }
+
+    const finish = (r) => {
+      try {
+        writeJobFile(id, {
+          ...base,
+          status: r && r.ok ? 'done' : 'error',
+          result: r,
+          error: r && !r.ok ? (r.note || r.error || '作业失败') : undefined,
+          startedAt: nowIso(),
+          finishedAt: nowIso(),
+        });
+      } catch (e) {
+        try { writeJobFile(id, { ...base, status: 'error', error: String((e && e.message) || e), finishedAt: nowIso() }); } catch { /* ignore */ }
+      }
+    };
+    const fail = (e) => {
+      try { writeJobFile(id, { ...base, status: 'error', error: String((e && e.message) || e), finishedAt: nowIso() }); } catch { /* ignore */ }
+    };
+
     try {
-      const r = api.analyzeFile(file, { sample });
-      writeJobFile(id, {
-        ...base,
-        status: r && r.ok ? 'done' : 'error',
-        result: r,
-        error: r && !r.ok ? (r.note || '分析失败') : undefined,
-        startedAt: nowIso(),
-        finishedAt: nowIso(),
-      });
-    } catch (e) {
-      writeJobFile(id, { ...base, status: 'error', error: String((e && e.message) || e), finishedAt: nowIso() });
-    }
+      if (type === 'trace') {
+        Promise.resolve(api.traceFile(file, opts || {})).then(finish).catch(fail);
+      } else {
+        finish(api.analyzeFile(file, { sample }));
+      }
+    } catch (e) { fail(e); }
   };
 
   try {
@@ -215,6 +229,14 @@ function startAnalyzeJob(file, sample) {
     fallback();
   }
   return { jobId: id };
+}
+
+function startAnalyzeJob(file, sample) {
+  return startJob({ type: 'analyze', file, sample });
+}
+
+function startTraceJob(file, opts) {
+  return startJob({ type: 'trace', file, opts });
 }
 
 function readJobOutcome(id) {
@@ -263,6 +285,9 @@ const GET_ROUTES = {
   },
 
   '/api/projects': () => ({ status: 200, payload: { ok: true, projects: api.listProjects() } }),
+
+  // 素材溯源：本地参考库列表
+  '/api/refs': () => ({ status: 200, payload: { ok: true, refs: api.listRefs() } }),
 
   '/api/project': (q) => {
     if (!q.id) return { status: 400, payload: { ok: false, error: '缺少 id' } };
@@ -322,6 +347,43 @@ const POST_ROUTES = {
       return { status: 429, payload: { ok: false, error: `同时运行的分析作业已达上限（${r.max}），请等前一个跑完再试` } };
     }
     return { status: 202, payload: { ok: true, jobId: r.jobId, status: 'running' } };
+  },
+
+  // 素材溯源入队（异步作业）：给媒体文件 → 判定是什么/哪段/哪版
+  '/api/trace': (b) => {
+    if (!b.file) return { status: 400, payload: { ok: false, error: '缺少 file' } };
+    const opts = {};
+    if (b.maxSeconds != null) opts.maxSeconds = Number(b.maxSeconds);
+    if (b.online != null) opts.online = !!b.online;
+    const r = startTraceJob(b.file, opts);
+    if (r.limited) {
+      return { status: 429, payload: { ok: false, error: `同时运行的作业已达上限（${r.max}），请等前一个跑完再试` } };
+    }
+    return { status: 202, payload: { ok: true, jobId: r.jobId, status: 'running' } };
+  },
+
+  // 素材溯源：把已确认出处的素材登记进本地参考库（建库，供后续 trace 命中）
+  '/api/enroll': (b) => {
+    if (!b.file) return { status: 400, payload: { ok: false, error: '缺少 file' } };
+    try {
+      const r = api.enrollReference(b.file, {
+        title: b.title || null, artist: b.artist || null, work: b.work || null,
+        version: b.version || null, kind: b.kind || null,
+      });
+      return { status: 200, payload: Object.assign({ ok: true }, r) };
+    } catch (e) {
+      return { status: 500, payload: { ok: false, error: String(e && e.message || e) } };
+    }
+  },
+
+  // 素材溯源：从参考库删除
+  '/api/ref-del': (b) => {
+    if (!b.id) return { status: 400, payload: { ok: false, error: '缺少 id' } };
+    try {
+      return { status: 200, payload: { ok: true, deleted: api.deleteRef(b.id) } };
+    } catch (e) {
+      return { status: 500, payload: { ok: false, error: String(e && e.message || e) } };
+    }
   },
 };
 
