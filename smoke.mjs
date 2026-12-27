@@ -6,7 +6,12 @@ const ok = (c, m) => { if (c) pass++; else { fail++; fails.push(m); console.erro
 const host = await import('./index.js');
 ok(typeof host.apply === 'function', 'index.js 导出 apply 函数');
 const core = await import('./lib/core.js');
-ok(Array.isArray(core.toolDefinitions) && core.toolDefinitions.length === 9, 'toolDefinitions 有 9 个工具');
+ok(Array.isArray(core.toolDefinitions) && core.toolDefinitions.length === 15, 'toolDefinitions 有 15 个工具');
+for (const n of ['rr_deep', 'rr_identify', 'rr_edl', 'rr_delete', 'rr_image', 'rr_adobe']) {
+  ok(core.toolDefinitions.some((d) => d.name === n), '工具存在：' + n);
+}
+ok(Array.isArray(core.sourcesStatus()) && core.sourcesStatus().length >= 6, '识别源能力表可枚举');
+ok(typeof core.frameToTC === 'function', 'frameToTC 已导出');
 const doctor = core.toolDefinitions.find((d) => d.name === 'rr_doctor');
 ok(!!doctor, '存在 rr_doctor 工具');
 ok(doctor && typeof doctor.description === 'string' && doctor.description.length > 0, 'rr_doctor 有 description');

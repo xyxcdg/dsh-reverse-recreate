@@ -181,6 +181,15 @@ window.__ModuleLoader__.load({
       const [refs, setRefs] = React.useState([]);          // 参考库列表
       const [enroll, setEnroll] = React.useState({ file: '', title: '', artist: '', work: '', version: '', kind: '' });
 
+      // 帧级深度取证 / 认源 / 复刻配方
+      const [deepPath, setDeepPath] = React.useState('');
+      const [deepRes, setDeepRes] = React.useState(null);
+      const [identPath, setIdentPath] = React.useState('');
+      const [identRes, setIdentRes] = React.useState(null);
+      const [identSamples, setIdentSamples] = React.useState(4);
+      const [edlText, setEdlText] = React.useState('');
+      const [trash, setTrash] = React.useState([]);
+
       function pollJob(jobId, onOk, onErr) {
         var tries = 0;
         var MAX = 600;
@@ -218,6 +227,77 @@ window.__ModuleLoader__.load({
       function loadRefs() {
         get('refs').then(function (r) { if (r && r.ok) setRefs(r.refs || []); })
           .catch(function () {});
+      }
+
+      function loadTrash() {
+        get('trash').then(function (r) { if (r && r.ok) setTrash(r.list || []); }).catch(function () {});
+      }
+
+      // 帧级深度取证（后台作业）
+      function runDeep() {
+        if (!deepPath.trim()) { setMsg('请填写视频文件路径'); return; }
+        setBusy(true); setMsg('帧级取证中…（后台作业）');
+        post('deep', { file: deepPath.trim(), project: cur ? cur.id : undefined }).then(function (r) {
+          if (!r || !r.ok || !r.jobId) { setMsg((r && r.error) || '取证失败'); setBusy(false); return; }
+          pollJob(r.jobId, function (res) { setDeepRes(res); setMsg(''); setBusy(false); },
+            function (e) { setMsg(e); setBusy(false); });
+        }).catch(function (e) { setMsg(String(e)); setBusy(false); });
+      }
+
+      // 认源（后台作业）
+      function runIdentify() {
+        if (!identPath.trim()) { setMsg('请填写视频文件路径'); return; }
+        setBusy(true); setMsg('认源中…（后台作业）');
+        post('identify', { file: identPath.trim(), samples: identSamples, project: cur ? cur.id : undefined }).then(function (r) {
+          if (!r || !r.ok || !r.jobId) { setMsg((r && r.error) || '认源失败'); setBusy(false); return; }
+          pollJob(r.jobId, function (res) { setIdentRes(res); setMsg(''); setBusy(false); },
+            function (e) { setMsg(e); setBusy(false); });
+        }).catch(function (e) { setMsg(String(e)); setBusy(false); });
+      }
+
+      // 生成 1:1 复刻配方
+      function runEdl() {
+        if (!deepPath.trim()) { setMsg('请先填视频路径并跑帧级取证'); return; }
+        setBusy(true); setMsg('生成复刻配方…');
+        post('edl', { file: deepPath.trim(), project: cur ? cur.id : undefined }).then(function (r) {
+          if (!r || !r.ok || !r.jobId) { setMsg((r && r.error) || '生成失败'); setBusy(false); return; }
+          pollJob(r.jobId, function (res) { setEdlText((res && res.text) || ''); setMsg(''); setBusy(false); },
+            function (e) { setMsg(e); setBusy(false); });
+        }).catch(function (e) { setMsg(String(e)); setBusy(false); });
+      }
+
+      function delProject(id) {
+        if (typeof confirm === 'function' && !confirm('删除项目 ' + id + '？（会移到回收区，可恢复）')) return;
+        setBusy(true);
+        post('project-del', { project: id }).then(function (r) {
+          if (!r || !r.ok) { setMsg((r && r.error) || '删除失败'); return; }
+          setMsg('已移到回收区：' + (r.trashBatch || ''));
+          loadList(); loadTrash();
+        }).catch(function (e) { setMsg(String(e)); }).finally(function () { setBusy(false); });
+      }
+
+      function restoreBatch(batch) {
+        setBusy(true);
+        post('trash', { restore: batch }).then(function (r) {
+          if (!r || !r.ok) { setMsg((r && r.error) || '恢复失败'); return; }
+          setMsg('已恢复 ' + ((r.restored || []).length) + ' 个文件');
+          loadList(); loadTrash();
+        }).catch(function (e) { setMsg(String(e)); }).finally(function () { setBusy(false); });
+      }
+
+      function delRecord(dim) {
+        if (!cur) return;
+        if (typeof confirm === 'function' && !confirm('删除维度「' + dim + '」的记录？')) return;
+        setBusy(true); setMsg('');
+        post('record-del', { project: cur.id, dim: dim }).then(function (r) {
+          if (!r || !r.ok) { setMsg((r && r.error) || '删除失败'); return; }
+          setCur(r.project); setComp(r.completeness || comp);
+          var buf = {};
+          var intake = (r.project && r.project.intake) || {};
+          for (const k of Object.keys(intake)) buf[k] = { value: intake[k].value || '', evidence: intake[k].evidence || '' };
+          setVals(buf);
+          setMsg('已删除记录：' + dim);
+        }).catch(function (e) { setMsg(String(e)); }).finally(function () { setBusy(false); });
       }
 
       function doEnroll() {
@@ -301,6 +381,7 @@ window.__ModuleLoader__.load({
         }).catch(function () {});
         loadList();
         loadRefs();
+        loadTrash();
       }, [boot]);
 
       function createProject() {
@@ -544,6 +625,112 @@ window.__ModuleLoader__.load({
                       : null,
                   );
                 })(),
+          ),
+
+          // ---------- 帧级深度取证 ----------
+          h('div', { style: card },
+            h('div', { style: row, justifyContent: 'space-between' },
+              h('div', { style: cardTitle }, '帧级深度取证（毫秒 / 帧 / 调色 / 运动）'),
+              h('button', { style: btnSmall, onClick: function () { setEdlText(''); setDeepRes(null); }, disabled: busy }, '清空结果'),
+            ),
+            h('div', { style: row },
+              h('input', {
+                style: { ...input, flex: '1 1 320px' }, placeholder: '视频文件绝对路径',
+                value: deepPath, onChange: function (e) { setDeepPath(e.target.value); },
+              }),
+              h('button', { style: btnPrimary, onClick: runDeep, disabled: busy || !deepPath.trim() }, '深度取证'),
+              h('button', { style: btn, onClick: runEdl, disabled: busy || !deepPath.trim() }, '生成复刻配方'),
+            ),
+            h('div', { style: { ...sub, marginBottom: 6 } }, '精确到帧的切点 / 每镜时长(ms) / 每镜调色档案 / 亮度·运动曲线 / 调色分段预警'),
+            !deepRes ? h('div', { style: sub }, '—') : (function () {
+              const s = deepRes.summary || {};
+              const v = (deepRes.meta && deepRes.meta.video) || {};
+              const bits = [
+                '镜头 ' + (s.shotCount != null ? s.shotCount : '?'),
+                '平均 ' + s.avgDurFrames + 'f　中位 ' + s.medianDurFrames + 'f',
+                '最短 ' + s.minDurFrames + 'f　最长 ' + s.maxDurFrames + 'f',
+                '切点密度 ' + s.cutRatePerMin + ' 切/分',
+                '总帧 ' + s.totalFrames,
+                v.fps != null ? v.fps + 'fps' : null,
+                s.minDurMs != null ? ('毫秒 最短' + s.minDurMs + ' / 中位' + s.medianDurMs + ' / 最长' + s.maxDurMs) : null,
+              ].filter(Boolean).join(' ｜ ');
+              const shots = (deepRes.shots || []).slice(0, 30);
+              return h('div', {},
+                h('div', { style: { ...sub, marginTop: 4 } }, bits),
+                shots.length ? h('div', { style: { marginTop: 6, overflowX: 'auto' } },
+                  h('table', { style: { borderCollapse: 'collapse', fontSize: 11, width: '100%' } },
+                    h('thead', {}, h('tr', {}, ['镜', '起止TC', '帧', 'ms', '类型', '主色', '亮度', '饱和'].map(function (x, i) {
+                      return h('th', { key: i, style: { textAlign: 'left', padding: '2px 6px', color: 'var(--dsw-alias-label-secondary)', fontWeight: 500 } }, x);
+                    }))),
+                    h('tbody', {}, shots.map(function (sh, i) {
+                      const c = sh.color || {};
+                      return h('tr', { key: i },
+                        h('td', { style: { padding: '2px 6px' } }, String(sh.index + 1).padStart(2, '0')),
+                        h('td', { style: { padding: '2px 6px', fontFamily: 'ui-monospace,Consolas,monospace' } }, sh.startTC + '→' + sh.endTC),
+                        h('td', { style: { padding: '2px 6px' } }, sh.durFrames + 'f'),
+                        h('td', { style: { padding: '2px 6px' } }, String(sh.durMs != null ? sh.durMs : Math.round(sh.durSec * 1000))),
+                        h('td', { style: { padding: '2px 6px' } }, sh.cutType || '—'),
+                        h('td', { style: { padding: '2px 6px' } }, h('span', { style: { display: 'inline-block', width: 12, height: 12, borderRadius: 3, background: c.hex || '#888', border: '1px solid var(--dsw-alias-border-l2)', verticalAlign: 'middle', marginRight: 4 } }), c.hex || '—'),
+                        h('td', { style: { padding: '2px 6px' } }, c.brightness != null ? c.brightness : '—'),
+                        h('td', { style: { padding: '2px 6px' } }, c.saturation != null ? c.saturation : '—'),
+                      );
+                    })),
+                  )
+                ) : null,
+                (deepRes.issues && deepRes.issues.length) ? h('div', { style: { ...sub, marginTop: 4 } }, '提示：' + deepRes.issues.join('；')) : null,
+              );
+            })(),
+            edlText ? h('div', { style: { marginTop: 8 } },
+              h('div', { style: sub }, '复刻配方（EDL / ffmpeg / AE / 调色基准 / 节奏表）：'),
+              h('pre', { style: pre }, edlText),
+            ) : null,
+          ),
+
+          // ---------- 认源 ----------
+          h('div', { style: card },
+            h('div', { style: cardTitle }, '认源（作品 / 集数 / 集内时间码 / 混剪判定）'),
+            h('div', { style: row },
+              h('input', {
+                style: { ...input, flex: '1 1 300px' }, placeholder: '视频文件绝对路径',
+                value: identPath, onChange: function (e) { setIdentPath(e.target.value); },
+              }),
+              h('input', {
+                style: { ...input, width: 70 }, type: 'number', min: 1, max: 8, title: '采样帧数',
+                value: identSamples, onChange: function (e) { setIdentSamples(Number(e.target.value) || 4); },
+              }),
+              h('button', { style: btnPrimary, onClick: runIdentify, disabled: busy || !identPath.trim() }, '认源'),
+            ),
+            h('div', { style: { ...sub, marginBottom: 6 } }, 'trace.moe 多帧投票（动漫）+ AniList 元数据 + 本地库（影视/游戏）+ 音频结构（BGM 区间/节拍）+ 需 key 的 audd/SauceNAO'),
+            !identRes ? h('div', { style: sub }, '—') : (function () {
+              const b = identRes.best || null;
+              const an = identRes.anime || {};
+              const rows = [];
+              if (b) rows.push(['判定', (b.title || '?') + (b.episode != null ? (' 第 ' + b.episode + ' 集') : '') + (b.fromMs != null ? ('　' + b.fromMs + 'ms' + (b.toMs != null ? '–' + b.toMs + 'ms' : '')) : '')]);
+              if (b) rows.push(['置信度', Math.round((b.confidence || 0) * 1000) / 10 + '%　· ' + b.source]);
+              if (identRes.sources) rows.push(['识别源', identRes.sources.filter(function (x) { return x.ready; }).map(function (x) { return x.id; }).join(' / ') + '（可用）']);
+              if (an.montage) rows.push(['混剪', '命中 ' + an.distinctTitles + ' 个不同作品']);
+              (an.byTitle || []).slice(0, 6).forEach(function (t) {
+                rows.push(['· ' + (t.title || '?') + (t.episode != null ? (' 第' + t.episode + '集') : ''), Math.round((t.share || 0) * 100) + '%　该集 ' + t.fromSec + 's–' + t.toSec + 's']);
+              });
+              return h('div', {},
+                rows.map(function (r, i) { return h('div', { key: i, style: { ...sub, padding: '2px 0' } }, h('b', {}, r[0] + '：'), r[1]); }),
+                (identRes.notes && identRes.notes.length) ? h('div', { style: { ...sub, marginTop: 4 } }, '说明：' + identRes.notes.join('；')) : null,
+              );
+            })(),
+          ),
+
+          // ---------- 回收区 ----------
+          h('div', { style: card },
+            h('div', { style: row, justifyContent: 'space-between' },
+              h('div', { style: cardTitle }, '回收区（删除的项目可恢复）'),
+              h('button', { style: btnSmall, onClick: loadTrash, disabled: busy }, '刷新'),
+            ),
+            !trash.length ? h('div', { style: sub }, '回收区为空') : h('div', {}, trash.map(function (b) {
+              return h('div', { key: b.batch, style: { ...row, padding: '4px 0', borderTop: '1px solid var(--dsw-alias-border-l1)' } },
+                h('span', { style: { ...sub, flex: 1 } }, b.batch + '　' + b.files + ' 个文件'),
+                h('button', { style: btnSmall, onClick: function () { restoreBatch(b.batch); }, disabled: busy }, '恢复'),
+              );
+            })),
           ),
 
           h('div', { style: card },

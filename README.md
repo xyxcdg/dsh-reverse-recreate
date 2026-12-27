@@ -14,7 +14,9 @@
 | 项目经理（排期、分工、验收） | `rr_plan` 生成阶段 + 任务 DAG + 单 agent 执行序 + 里程碑验收 |
 | 交付规格书 | `rr_spec` 输出 1:1 复刻规格 Markdown |
 
-## 二、八个工具
+## 二、十五个工具（v2 新增 6 个）
+
+### 原有 9 个（v1）
 
 | 工具 | 作用 | 关键参数 |
 | --- | --- | --- |
@@ -26,6 +28,26 @@
 | `rr_probe` | ffprobe 取数（可自动写进项目） | `file`，可选 `medium` `project` |
 | `rr_doctor` | 工具链体检：按媒介给 READY / DEGRADED / BLOCKED + 缺失清单 + 安装命令 | 可选 `medium` `install` |
 | `rr_analyze` | 成片分析：ffprobe 元数据 + 切点/镜长 + 画面抽样 + 音频 → 类型判定+置信度+依据（可写回项目） | `file`，可选 `project` `medium` `sample` |
+| `rr_trace` | 素材溯源（本地参考库 + 在线钩子） | `op`, `file`, `maxSeconds`, `online` |
+
+### v2 新增 6 个
+
+| 工具 | 作用 | 关键参数 |
+| --- | --- | --- |
+| `rr_deep` | **帧级深度取证**：精确到帧的切点（TC `HH:MM:SS:FF` + 帧号 + 毫秒）、每镜帧数/毫秒/切点类型、每镜色彩档案（主色HEX/亮度/饱和/对比/色温/色调/锐度/运动量/运动峰值）、逐帧亮度·饱和·运动曲线、色彩弧、调色分段预警 | `file`，可选 `project` `sensitive` `maxCuts` `maxShots` |
+| `rr_identify` | **认源**：哪个作品/第几集/集内秒数区间/毫秒。`trace.moe` 多帧投票（动漫）+ AniList 元数据（集数/年份/评分/工作室/封面）+ 本地参考库（真人影视/游戏CG/二创）+ 音频结构（BGM/人声/静音段 + 节拍点）+ 需 key 的 audd（音乐）/ SauceNAO（插画）；**混剪判定**（多帧命中不同作品） | `op`=trace\|enroll\|list\|delete\|sources，`file`，`samples`，`auddToken` `sauceKey` `onlineUrl` |
+| `rr_edl` | **1:1 复刻配方**：EDL（CMX 3600）、ffmpeg trim+concat 一次成片命令、逐镜切割命令、AE JSX、调色基准表（±Δ亮度/饱和/对比/色温）、节奏表（时长直方图 + 突变点） | `file`/`project`，`title` `compName` `out` |
+| `rr_delete` | **删除与恢复**：删整个项目（移到 `state/trash/<批次>/` 可恢复）、删单条维度记录、列回收区、从批次恢复 | `op`=project\|record\|list-trash\|restore，`project` `dim` `batch` |
+| `rr_image` | **图片全方位取证**：技术规格/色彩（主色板 TOP8·直方图·色温·暗角）/质感（锐度·噪声·块效应）/构图（九宫格·对称度）/指纹（aHash·dHash·pHash）/EXIF；图片库 scope=scan\|trace\|enroll\|list\|delete | `op`，`file`，`project` `size` `threshold` |
+| `rr_adobe` | **Adobe 联动**：AE 独立 JSX（按镜头建合成/图层、调色调整层，无 alert 不卡无界面）、AE 高层动作 steps（`marker.add` 切点标记 + `grade.filmic`/`color.grade`）、PR 序列配方（`pr.seq.build` 逐镜 in/out + `pr.seq.markers`）、PS 调色建议数值 | `op`=from-video\|steps\|jsx\|from-image，`file`/`project`，`compName` `seqName` |
+
+### 认源覆盖范围与边界（诚实说明）
+
+- **动漫/番剧**：`trace.moe` 公开接口，免 key，已实测可用（多帧投票 + AniList 元数据补全）。
+- **真人影视 / 游戏CG / 二创**：没有免费公开的通用帧识别接口 —— 走**本地参考库**（`rr_identify op=enroll` 建档，之后同源片段自动命中区间）或 `RR_TRACE_URL` 自建代理。
+- **音乐/BGM**：本地指纹（spectral peak 星座图，见 provenance.js）或 audd（需 `RR_AUDD_TOKEN`）。
+- **插画/漫画/游戏立绘**：SauceNAO（需 `RR_SAUCENAO_KEY`）。
+- `rr_identify op=sources` 随时列出「哪些源现在可用、哪些需要 key」——不编造能力。
 
 五种媒介：`design`（平面/UI）· `video`（剪辑/影视）· `model3d`（建模）· `document`（文档/排版）· `music`（音乐/音频）；未知媒介自动落 `generic`（万能模板）。
 
@@ -67,6 +89,14 @@ P1 侦察取数  →  P2 逐维建档（全方位逆向）  →  P3 逐维复刻
   projects/<id>.json        项目档案（intake 增量合并）
   <id>.spec.md              1:1 复刻规格
   <id>.plan.md              工程性生产方案
+  <id>.framescan.json       帧级取证结果（rr_deep 落盘，供 rr_edl / rr_adobe 复用不重扫）
+  <id>.identify.json        认源结果
+  <id>.image.json           图片取证结果
+  <id>.edl / .ae.jsx / .recipe.md / .grade.json / .rhythm.json   1:1 复刻产物
+  <id>.adobe.json           AE steps + PR 配方
+  trash/<批次>/             被删项目（移入此处，可恢复；不会物理删除）
+  images.json               图片库（pHash/dHash 索引）
+  refs/                     音视频参考库（provenance 指纹）
   jobs/<jobId>.json         后台分析作业状态（running/done/error，24h 后自动清理）
   logs/                     运行日志
 ```
@@ -107,11 +137,21 @@ node verify-guard.mjs       # 覆盖保护：guess 不冲人工值、force 才�
 
 四个脚本都随包发布、可直接在插件根目录运行。必须全绿（当前 `verify-core` = ALL PASS 457/457、`smoke` = 63/63、`verify-routes` = 27/27、`verify-guard` = 10/10）。
 
+v2 新增第五个自检：
+
+```bash
+node verify-v2.mjs          # 新能力：帧级取证/认源源表/1:1复刻配方/删除恢复/图片取证/Adobe配方
+```
+
+五套全绿（当前 `verify-core` 457/457、`smoke` 106/106、`verify-routes` 37/37、`verify-guard` 10/10、`verify-v2` 52/52）。
+
 ## 八、HTTP 路由（`/reverse-recreate`）
 
 只读（GET）：`/api/status`（含 `mountState` 挂载自检：tools 数量 / routes 是否注册）、`/api/schema`、`/api/doctor`（可带 `?medium=` 取单媒介切片与安装命令；**探测结果带 60s TTL 缓存 + 并发去重**，因为 `detectAll()` 要逐个 spawn 外部工具、耗时数秒，不能每次请求都重跑）、`/api/projects`、`/api/project?id=`、`/api/analyze?path=`（**异步**，见下）、`/api/job?id=`（轮询作业结果）。
 
 写操作（POST，需请求头 `X-RR: 1` 防 CSRF）：`/api/project`、`/api/record`（返回 `recorded`/`unknown`/`skipped`）、`/api/set`、`/api/spec`、`/api/plan`、`/api/probe`、`/api/analyze`。
+
+新增路由（v2）：`POST /api/deep`、`POST /api/identify`、`POST /api/edl`（均为异步作业 202+jobId，轮询 `/api/job`）；`POST /api/image`（同步单图取证）；`POST /api/project-del`、`POST /api/record-del`、`POST /api/trash`（`{restore:batch}` 恢复，不带则列回收区）；`GET /api/trash`。
 
 ### 异步分析作业（`/api/analyze` → `/api/job`）
 

@@ -168,14 +168,14 @@ function writeJobFile(id, obj) {
  * type: 'analyze'（默认，通用分析）| 'trace'（素材溯源）
  * 子进程起不来或异常退出（且尚未写结果）时，退回同步/直接跑一次，保证有结果。
  */
-function startJob({ type = 'analyze', file, sample = null, opts = null }) {
+function startJob({ type = 'analyze', file, sample = null, opts = null, project = null }) {
   ensureJobDir();
   pruneJobs();
   if (liveRunningCount() >= MAX_LIVE_JOBS) {
     return { limited: true, max: MAX_LIVE_JOBS };
   }
   const id = newJobId();
-  const base = { id, status: 'running', type, file, sample: sample == null ? null : sample, opts: opts || undefined, createdAt: nowIso() };
+  const base = { id, status: 'running', type, file, sample: sample == null ? null : sample, opts: opts || undefined, project: project || undefined, createdAt: nowIso() };
   writeJobFile(id, base);
 
   let settled = false;
@@ -209,6 +209,20 @@ function startJob({ type = 'analyze', file, sample = null, opts = null }) {
     try {
       if (type === 'trace') {
         Promise.resolve(api.traceFile(file, opts || {})).then(finish).catch(fail);
+      } else if (type === 'deep') {
+        const r = api.frameScan(file, opts || {});
+        if (r && r.ok && project) { try { api.saveFrameScan(project, r); } catch { /* ignore */ } }
+        finish(r);
+      } else if (type === 'identify') {
+        Promise.resolve(api.identifyFile(file, opts || {})).then((r) => {
+          if (r && r.ok && project) { try { api.saveIdentify(project, r); } catch { /* ignore */ } }
+          finish(r);
+        }).catch(fail);
+      } else if (type === 'edl') {
+        const scan = api.frameScan(file, opts || {});
+        finish(scan && scan.ok ? api.renderRecipe(scan, opts || {}) : { ok: false, note: (scan && scan.note) || '取证失败' });
+      } else if (type === 'image') {
+        finish(api.imageScan(file, opts || {}));
       } else {
         finish(api.analyzeFile(file, { sample }));
       }
@@ -237,6 +251,16 @@ function startAnalyzeJob(file, sample) {
 
 function startTraceJob(file, opts) {
   return startJob({ type: 'trace', file, opts });
+}
+
+function startDeepJob(file, opts, project) {
+  return startJob({ type: 'deep', file, opts, project });
+}
+function startIdentifyJob(file, opts, project) {
+  return startJob({ type: 'identify', file, opts, project });
+}
+function startEdlJob(file, opts) {
+  return startJob({ type: 'edl', file, opts });
 }
 
 function readJobOutcome(id) {
@@ -297,7 +321,7 @@ const GET_ROUTES = {
 
   // 分析入队（异步作业），立即回 jobId；前端轮询 /api/job
   '/api/analyze': (q) => {
-    if (!q.path) return { status: 400, payload: { ok: false, error: '缺少 path' } };
+  if (!q.path) return { status: 400, payload: { ok: false, error: '缺少 path' } };
     const r = startAnalyzeJob(q.path, q.sample ? Number(q.sample) : undefined);
     if (r.limited) {
       return { status: 429, payload: { ok: false, error: `同时运行的分析作业已达上限（${r.max}），请等前一个跑完再试` } };
@@ -306,6 +330,8 @@ const GET_ROUTES = {
   },
 
   '/api/job': (q) => readJobOutcome(q.id),
+
+  '/api/trash': () => ({ status: 200, payload: { ok: true, list: api.listTrash() } }),
 };
 
 const POST_ROUTES = {
@@ -384,6 +410,84 @@ const POST_ROUTES = {
     } catch (e) {
       return { status: 500, payload: { ok: false, error: String(e && e.message || e) } };
     }
+  },
+
+  // 帧级深度取证：193 入队（异步作业）
+  '/api/deep': (b) => {
+    if (!b.file) return { status: 400, payload: { ok: false, error: '缺少 file' } };
+    const opts = {};
+    if (b.sensitive != null) opts.sensitive = !!b.sensitive;
+    const r = startDeepJob(b.file, opts, b.project || null);
+    if (r.limited) return { status: 429, payload: { ok: false, error: `同时运行的分析作业已达上限（${r.max}），请等前一个跑完再试` } };
+    return { status: 202, payload: { ok: true, jobId: r.jobId, status: 'running' } };
+  },
+
+  // 认源（作品识别）：入队
+  '/api/identify': (b) => {
+    if (!b.file) return { status: 400, payload: { ok: false, error: '缺少 file' } };
+    const opts = {};
+    if (b.samples != null) opts.samples = Number(b.samples);
+    if (b.maxSeconds != null) opts.maxSeconds = Number(b.maxSeconds);
+    if (b.skipAnime != null) opts.skipTraceMoe = !!b.skipAnime;
+    if (b.skipLocal != null) opts.skipLocal = !!b.skipLocal;
+    if (b.project) {
+      try {
+        const sc = api.loadFrameScan(b.project);
+        if (sc && Array.isArray(sc.cuts)) opts.cuts = sc.cuts.map((c, i) => ({ sec: c.sec, shot: i + 1 }));
+      } catch { /* ignore */ }
+    }
+    const r = startIdentifyJob(b.file, opts, b.project || null);
+    if (r.limited) return { status: 429, payload: { ok: false, error: `同时运行的分析作业已达上限（${r.max}），请等前一个跑完再试` } };
+    return { status: 202, payload: { ok: true, jobId: r.jobId, status: 'running' } };
+  },
+
+  // 1:1 复刻配方（EDL / ffmpeg / AE / 调色 / 节奏）
+  '/api/edl': (b) => {
+    const opts = { title: b.title, compName: b.compName, out: b.out };
+    const r = startEdlJob(b.file || null, opts);
+    if (r.limited) return { status: 429, payload: { ok: false, error: `同时运行的分析作业已达上限（${r.max}），请等前一个跑完再试` } };
+    return { status: 202, payload: { ok: true, jobId: r.jobId, status: 'running' } };
+  },
+
+  // 图片取证（同步，单图百毫秒级）
+  '/api/image': (b) => {
+    if (!b.file) return { status: 400, payload: { ok: false, error: '缺少 file' } };
+    try {
+      const r = api.imageScan(b.file, { size: b.size });
+      return { status: 200, payload: Object.assign({ ok: true }, r) };
+    } catch (e) {
+      return { status: 500, payload: { ok: false, error: String((e && e.message) || e) } };
+    }
+  },
+
+  // 删除项目（移到回收区）
+  '/api/project-del': (b) => {
+    if (!b.project && !b.id) return { status: 400, payload: { ok: false, error: '缺少 project' } };
+    try {
+      return { status: 200, payload: Object.assign({ ok: true }, api.deleteProject(b.project || b.id)) };
+    } catch (e) {
+      return { status: 500, payload: { ok: false, error: String((e && e.message) || e) } };
+    }
+  },
+
+  // 删除单条维度记录
+  '/api/record-del': (b) => {
+    if (!b.project || !b.dim) return { status: 400, payload: { ok: false, error: '缺少 project 或 dim' } };
+    try {
+      const r = api.deleteRecord(b.project, b.dim);
+      return { status: 200, payload: Object.assign({ ok: true }, r) };
+    } catch (e) {
+      return { status: 500, payload: { ok: false, error: String((e && e.message) || e) } };
+    }
+  },
+
+  // 回收区：列表 / 恢复
+  '/api/trash': (b) => {
+    if (b.restore) {
+      try { return { status: 200, payload: Object.assign({ ok: true }, api.restoreTrash(b.restore)) }; }
+      catch (e) { return { status: 500, payload: { ok: false, error: String((e && e.message) || e) } }; }
+    }
+    return { status: 200, payload: { ok: true, list: api.listTrash() } };
   },
 };
 
