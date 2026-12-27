@@ -190,6 +190,20 @@ window.__ModuleLoader__.load({
       const [edlText, setEdlText] = React.useState('');
       const [trash, setTrash] = React.useState([]);
 
+      // v3：音频取证 / 关键帧导出 / 对拍验收 / 风格档案 / 素材池体检
+      const [audioPath, setAudioPath] = React.useState('');
+      const [audioRes, setAudioRes] = React.useState(null);
+      const [shotsRes, setShotsRes] = React.useState(null);
+      const [shotPerShot, setShotPerShot] = React.useState(3);
+      const [matchRef, setMatchRef] = React.useState('');
+      const [matchTest, setMatchTest] = React.useState('');
+      const [matchRes, setMatchRes] = React.useState(null);
+      const [matchIsImage, setMatchIsImage] = React.useState(false);
+      const [styleDir, setStyleDir] = React.useState('');
+      const [styleRes, setStyleRes] = React.useState(null);
+      const [batchDir, setBatchDir] = React.useState('');
+      const [batchRes, setBatchRes] = React.useState(null);
+
       function pollJob(jobId, onOk, onErr) {
         var tries = 0;
         var MAX = 600;
@@ -262,6 +276,70 @@ window.__ModuleLoader__.load({
         post('edl', { file: deepPath.trim(), project: cur ? cur.id : undefined }).then(function (r) {
           if (!r || !r.ok || !r.jobId) { setMsg((r && r.error) || '生成失败'); setBusy(false); return; }
           pollJob(r.jobId, function (res) { setEdlText((res && res.text) || ''); setMsg(''); setBusy(false); },
+            function (e) { setMsg(e); setBusy(false); });
+        }).catch(function (e) { setMsg(String(e)); setBusy(false); });
+      }
+
+      // 音频取证（响度/结构/节拍/卡点，后台作业）
+      function runAudio() {
+        if (!audioPath.trim()) { setMsg('请填写音视频文件路径'); return; }
+        setBusy(true); setMsg('音频取证中…（后台作业）');
+        post('audio', { file: audioPath.trim(), project: cur ? cur.id : undefined }).then(function (r) {
+          if (!r || !r.ok || !r.jobId) { setMsg((r && r.error) || '取证失败'); setBusy(false); return; }
+          pollJob(r.jobId, function (res) { setAudioRes(res); setMsg(''); setBusy(false); },
+            function (e) { setMsg(e); setBusy(false); });
+        }).catch(function (e) { setMsg(String(e)); setBusy(false); });
+      }
+
+      // 镜头关键帧导出 + 联系表（用帧级取证那张卡的视频路径）
+      function runShots() {
+        if (!deepPath.trim()) { setMsg('请先在帧级取证卡填视频路径'); return; }
+        setBusy(true); setMsg('抽帧中…（后台作业）');
+        post('shots', {
+          file: deepPath.trim(), perShot: shotPerShot,
+          project: cur ? cur.id : undefined,
+        }).then(function (r) {
+          if (!r || !r.ok || !r.jobId) { setMsg((r && r.error) || '抽帧失败'); setBusy(false); return; }
+          pollJob(r.jobId, function (res) { setShotsRes(res); setMsg(''); setBusy(false); },
+            function (e) { setMsg(e); setBusy(false); });
+        }).catch(function (e) { setMsg(String(e)); setBusy(false); });
+      }
+
+      // 复刻对拍验收
+      function runMatch() {
+        if (!matchRef.trim() || !matchTest.trim()) { setMsg('请填原片与成品两个路径'); return; }
+        setBusy(true); setMsg('对拍中…（后台作业）');
+        post('match', {
+          op: matchIsImage ? 'image' : 'video',
+          ref: matchRef.trim(), test: matchTest.trim(),
+          project: cur ? cur.id : undefined,
+        }).then(function (r) {
+          if (!r || !r.ok) { setMsg((r && r.error) || '对拍失败'); setBusy(false); return; }
+          if (r.jobId) {
+            pollJob(r.jobId, function (res) { setMatchRes(res); setMsg(''); setBusy(false); },
+              function (e) { setMsg(e); setBusy(false); });
+          } else { setMatchRes(r); setMsg(''); setBusy(false); }
+        }).catch(function (e) { setMsg(String(e)); setBusy(false); });
+      }
+
+      // 风格档案（目录里挑素材抽统一向量）
+      function runStyle() {
+        if (!styleDir.trim()) { setMsg('请填写素材目录'); return; }
+        setBusy(true); setMsg('抽风格向量中…（后台作业）');
+        post('style', { dir: styleDir.trim(), max: 8, project: cur ? cur.id : undefined }).then(function (r) {
+          if (!r || !r.ok || !r.jobId) { setMsg((r && r.error) || '生成失败'); setBusy(false); return; }
+          pollJob(r.jobId, function (res) { setStyleRes(res); setMsg(''); setBusy(false); },
+            function (e) { setMsg(e); setBusy(false); });
+        }).catch(function (e) { setMsg(String(e)); setBusy(false); });
+      }
+
+      // 素材池批量体检
+      function runBatch() {
+        if (!batchDir.trim()) { setMsg('请填写素材目录'); return; }
+        setBusy(true); setMsg('体检素材池中…（后台作业）');
+        post('batch', { dir: batchDir.trim(), recursive: true, project: cur ? cur.id : undefined }).then(function (r) {
+          if (!r || !r.ok || !r.jobId) { setMsg((r && r.error) || '体检失败'); setBusy(false); return; }
+          pollJob(r.jobId, function (res) { setBatchRes(res); setMsg(''); setBusy(false); },
             function (e) { setMsg(e); setBusy(false); });
         }).catch(function (e) { setMsg(String(e)); setBusy(false); });
       }
@@ -715,6 +793,189 @@ window.__ModuleLoader__.load({
               return h('div', {},
                 rows.map(function (r, i) { return h('div', { key: i, style: { ...sub, padding: '2px 0' } }, h('b', {}, r[0] + '：'), r[1]); }),
                 (identRes.notes && identRes.notes.length) ? h('div', { style: { ...sub, marginTop: 4 } }, '说明：' + identRes.notes.join('；')) : null,
+              );
+            })(),
+          ),
+
+          // ---------- 音频取证 ----------
+          h('div', { style: card },
+            h('div', { style: cardTitle }, '音频取证（响度 EBU R128 / 结构分段 / 节拍 / 卡点命中）'),
+            h('div', { style: row },
+              h('input', {
+                style: { ...input, flex: '1 1 320px' }, placeholder: '音视频文件绝对路径',
+                value: audioPath, onChange: function (e) { setAudioPath(e.target.value); },
+              }),
+              h('button', { style: btnPrimary, onClick: runAudio, disabled: busy || !audioPath.trim() }, '音频取证'),
+            ),
+            h('div', { style: { ...sub, marginBottom: 6 } }, '积分响度 LUFS / 响度范围 LRA / 真峰值 dBFS、静音·人声·音乐分段（50ms 窗）、节拍点毫秒表与 BPM、切点与节拍 50/100/250ms 命中率'),
+            !audioRes ? h('div', { style: sub }, '—') : (function () {
+              const lo = audioRes.loudness || {};
+              const st = audioRes.structure || {};
+              const cs = audioRes.cutSync || null;
+              const rows = [
+                ['积分响度', (lo.integratedLufs != null ? lo.integratedLufs + ' LUFS' : '—') + (lo.vsShortVideoLufs != null ? '　（短视频基准 -14 差 ' + (lo.vsShortVideoLufs > 0 ? '+' : '') + lo.vsShortVideoLufs + ' LU）' : '')],
+                ['真峰值 / 响度范围', (lo.truePeakDb != null ? lo.truePeakDb + ' dBFS' : '—') + '　' + (lo.loudnessRangeLu != null ? lo.loudnessRangeLu + ' LU' : '—')],
+                ['结构分段', '静音 ' + ((st.silenceSegments || []).length) + ' 段　人声 ' + ((st.speechSegments || []).length) + ' 段　音乐 ' + ((st.musicSegments || []).length) + ' 段'],
+                ['节奏', (st.bpm != null ? 'BPM ' + st.bpm : '—') + '　拍间隔 ' + (st.beatIntervalMs != null ? st.beatIntervalMs + 'ms' : '—') + '　节拍点 ' + (st.beatCount || 0) + ' 个'],
+              ];
+              if (cs) rows.push(['卡点命中', '可比 ' + cs.compared + ' 个切点　50ms ' + Math.round(cs.hitRate50 * 100) + '%　100ms ' + Math.round(cs.hitRate100 * 100) + '%　250ms ' + Math.round(cs.hitRate250 * 100) + '%']);
+              return h('div', {},
+                rows.map(function (r, i) { return h('div', { key: i, style: { ...sub, padding: '2px 0' } }, h('b', {}, r[0] + '：'), r[1]); }),
+                (audioRes.issues && audioRes.issues.length) ? h('div', { style: { ...sub, marginTop: 4 } }, '判据：' + audioRes.issues.join('；')) : null,
+              );
+            })(),
+          ),
+
+          // ---------- 关键帧导出 ----------
+          h('div', { style: card },
+            h('div', { style: row, justifyContent: 'space-between' },
+              h('div', { style: cardTitle }, '镜头关键帧导出（每镜抽帧 + 联系表）'),
+              h('button', { style: btnSmall, onClick: function () { setShotsRes(null); }, disabled: busy }, '清空'),
+            ),
+            h('div', { style: row },
+              h('span', { style: { ...sub, flex: '1 1 220px' } }, '用上面「帧级深度取证」那张卡的视频路径：' + (deepPath.trim() ? deepPath.trim().split(/[\\/]/).pop() : '（未填写）')),
+              h('input', {
+                style: { ...input, width: 90 }, type: 'number', min: 1, max: 5, title: '每镜抽几帧',
+                value: shotPerShot, onChange: function (e) { setShotPerShot(Number(e.target.value) || 3); },
+              }),
+              h('button', { style: btnPrimary, onClick: runShots, disabled: busy || !deepPath.trim() }, '抽帧 + 联系表'),
+            ),
+            !shotsRes ? h('div', { style: sub }, '—') : (function () {
+              const s = shotsRes;
+              return h('div', {},
+                h('div', { style: { ...sub, padding: '2px 0' } },
+                  h('b', {}, '结果：'), '镜头 ' + s.shotCount + ' 个　每镜 ' + s.perShot + ' 帧　成功 ' + s.frameCount + ' 张　失败 ' + s.failed),
+                h('div', { style: { ...sub, padding: '2px 0' } }, h('b', {}, '输出目录：'), s.outDir),
+                s.sheet ? h('div', { style: { ...sub, padding: '2px 0' } }, h('b', {}, '联系表：'), s.sheet) : null,
+                (s.frames && s.frames.length) ? h('div', { style: { marginTop: 6, overflowX: 'auto' } },
+                  h('table', { style: { borderCollapse: 'collapse', fontSize: 11, width: '100%' } },
+                    h('thead', {}, h('tr', {}, ['镜', '时间', '位置', '主色', '文件'].map(function (x, i) {
+                      return h('th', { key: i, style: { textAlign: 'left', padding: '2px 6px', color: 'var(--dsw-alias-label-secondary)', fontWeight: 500 } }, x);
+                    }))),
+                    h('tbody', {}, s.frames.slice(0, 24).map(function (f, i) {
+                      return h('tr', { key: i },
+                        h('td', { style: { padding: '2px 6px' } }, String(f.shot).padStart(2, '0')),
+                        h('td', { style: { padding: '2px 6px', fontFamily: 'ui-monospace,Consolas,monospace' } }, f.atMs + 'ms'),
+                        h('td', { style: { padding: '2px 6px' } }, Math.round((f.relPos || 0) * 100) + '%'),
+                        h('td', { style: { padding: '2px 6px' } }, h('span', { style: { display: 'inline-block', width: 12, height: 12, borderRadius: 3, background: f.hex || '#888', border: '1px solid var(--dsw-alias-border-l2)', verticalAlign: 'middle', marginRight: 4 } }), f.hex || '—'),
+                        h('td', { style: { padding: '2px 6px', fontFamily: 'ui-monospace,Consolas,monospace' } }, String(f.path).split(/[\\/]/).pop()),
+                      );
+                    })),
+                  )
+                ) : null,
+              );
+            })(),
+          ),
+
+          // ---------- 复刻对拍验收 ----------
+          h('div', { style: card },
+            h('div', { style: { ...row, justifyContent: 'space-between' } },
+              h('div', { style: cardTitle }, '复刻对拍验收（原片 vs 成品）'),
+              h('label', { style: { ...sub, display: 'inline-flex', alignItems: 'center', gap: 4 } },
+                h('input', { type: 'checkbox', checked: matchIsImage, onChange: function (e) { setMatchIsImage(e.target.checked); } }),
+                '图片对拍',
+              ),
+            ),
+            h('div', { style: row },
+              h('input', {
+                style: { ...input, flex: '1 1 220px' }, placeholder: matchIsImage ? '原图绝对路径' : '原片绝对路径',
+                value: matchRef, onChange: function (e) { setMatchRef(e.target.value); },
+              }),
+              h('input', {
+                style: { ...input, flex: '1 1 220px' }, placeholder: matchIsImage ? '复刻图绝对路径' : '成品绝对路径',
+                value: matchTest, onChange: function (e) { setMatchTest(e.target.value); },
+              }),
+              h('button', { style: btnPrimary, onClick: runMatch, disabled: busy || !matchRef.trim() || !matchTest.trim() }, '对拍'),
+            ),
+            h('div', { style: { ...sub, marginBottom: 6 } }, '视频：时长差(ms) / 切点对齐命中率与平均偏移 / 10段色彩弧差 / 节奏分布余弦相似度；图片：pHash·dHash·aHash 距离 + 亮度饱和对比色温差'),
+            !matchRes ? h('div', { style: sub }, '—') : (function () {
+              const r = matchRes;
+              const sc = r.score != null ? r.score : 0;
+              const color = sc >= 85 ? GREEN : (sc >= 60 ? AMBER : '#c92a2a');
+              return h('div', {},
+                h('div', { style: { ...row, marginTop: 4, gap: 8 } },
+                  h('span', { style: { ...chip(color), fontWeight: 600, fontSize: 13 } }, sc + ' / 100'),
+                  h('span', { style: sub }, r.verdict || ''),
+                  r.duration ? h('span', { style: sub }, '时长差 ' + r.duration.diffMs + 'ms（' + Math.round((r.duration.diffRatio || 0) * 1000) / 10 + '%）') : null,
+                ),
+                r.cuts ? h('div', { style: { ...sub, padding: '2px 0' } }, h('b', {}, '切点：'), '原 ' + r.cuts.refCount + ' / 成品 ' + r.cuts.testCount + '　命中 ' + r.cuts.matched + '（' + Math.round((r.cuts.matchRate || 0) * 100) + '%）　平均偏移 ' + (r.cuts.avgOffsetMs != null ? r.cuts.avgOffsetMs + 'ms' : '—') + '　容差 ' + r.cuts.toleranceMs + 'ms　缺 ' + r.cuts.missingInTest + ' 多 ' + r.cuts.extraInTest) : null,
+                r.color ? h('div', { style: { ...sub, padding: '2px 0' } }, h('b', {}, '色彩：'), 'RGB 距离 ' + r.color.avgRgbDistance + '（最大 ' + r.color.maxRgbDistance + '）　Δ亮度 ' + r.color.avgDLum + '　Δ饱和 ' + r.color.avgDSat + '　Δ色温 ' + r.color.avgDTemp) : null,
+                r.rhythm ? h('div', { style: { ...sub, padding: '2px 0' } }, h('b', {}, '节奏：'), '时长分布相似度 ' + Math.round((r.rhythm.similarity || 0) * 100) + '%') : null,
+                r.subscores ? h('div', { style: { ...sub, padding: '2px 0' } }, h('b', {}, '子分：'), Object.keys(r.subscores).map(function (k) { return k + ' ' + Math.round(r.subscores[k] * 100) + '%'; }).join('　')) : null,
+                (r.issues && r.issues.length) ? h('div', { style: { ...sub, marginTop: 4 } }, '待修：' + r.issues.join('；')) : null,
+              );
+            })(),
+          ),
+
+          // ---------- 风格档案 ----------
+          h('div', { style: card },
+            h('div', { style: cardTitle }, '风格档案（一组同风格素材 → 统一向量 + 可执行参数）'),
+            h('div', { style: row },
+              h('input', {
+                style: { ...input, flex: '1 1 320px' }, placeholder: '素材目录绝对路径（图片/视频/音频混排都行）',
+                value: styleDir, onChange: function (e) { setStyleDir(e.target.value); },
+              }),
+              h('button', { style: btnPrimary, onClick: runStyle, disabled: busy || !styleDir.trim() }, '抽风格'),
+            ),
+            h('div', { style: { ...sub, marginBottom: 6 } }, '亮度/饱和/对比/色温/色调/噪声/锐度/块效应/暗角/镜长中位/切点密度/响度/BPM → 一致性 + 离群条目 + PS·AE 可执行数值'),
+            !styleRes ? h('div', { style: sub }, '—') : (function () {
+              const r = styleRes;
+              const st = r.stats || {};
+              const keys = [['亮度', 'luminance'], ['饱和', 'saturation'], ['对比', 'contrast'], ['色温', 'colorTemp'], ['锐度', 'sharpness'], ['镜长中位', 'medianShotSec'], ['切点密度', 'cutRatePerMin'], ['响度', 'integratedLufs'], ['BPM', 'bpm']];
+              return h('div', {},
+                h('div', { style: { ...sub, padding: '2px 0' } }, h('b', {}, '有效 ' + r.okCount + '/' + r.count + ' 条') +
+                  (r.consistency && r.consistency.overall != null ? '　一致性 ' + Math.round(r.consistency.overall * 100) + '%' : '')),
+                h('div', { style: { ...sub, padding: '2px 0', fontFamily: 'ui-monospace,Consolas,monospace', fontSize: 11 } },
+                  keys.filter(function (k) { return st[k[1]]; }).map(function (k) {
+                    const s = st[k[1]];
+                    return k[0] + ' ' + s.median + '（' + s.min + '~' + s.max + '）';
+                  }).join('　')),
+                (r.recipe && r.recipe.ps) ? h('div', { style: { ...sub, padding: '2px 0' } }, h('b', {}, 'PS：'), JSON.stringify(r.recipe.ps)) : null,
+                (r.recipe && r.recipe.ae) ? h('div', { style: { ...sub, padding: '2px 0' } }, h('b', {}, 'AE：'), JSON.stringify(r.recipe.ae)) : null,
+                (r.outliers && r.outliers.length) ? h('div', { style: { ...sub, padding: '2px 0' } }, h('b', {}, '离群：'), r.outliers.slice(0, 4).map(function (o) { return String(o.file).split(/[\\/]/).pop() + '（' + o.key + '=' + o.value + '）'; }).join('　')) : null,
+              );
+            })(),
+          ),
+
+          // ---------- 素材池批量体检 ----------
+          h('div', { style: card },
+            h('div', { style: cardTitle }, '素材池批量体检（规格 + 价值分：哪些够格用）'),
+            h('div', { style: row },
+              h('input', {
+                style: { ...input, flex: '1 1 320px' }, placeholder: '素材目录绝对路径（递归）',
+                value: batchDir, onChange: function (e) { setBatchDir(e.target.value); },
+              }),
+              h('button', { style: btnPrimary, onClick: runBatch, disabled: busy || !batchDir.trim() }, '体检'),
+            ),
+            h('div', { style: { ...sub, marginBottom: 6 } }, '分辨率/码率/时长/帧率/音轨/编码加权 → gold(≥80) / usable(≥55) / weak(≥30) / reject'),
+            !batchRes ? h('div', { style: sub }, '—') : (function () {
+              const r = batchRes;
+              const tot = r.totals || {};
+              return h('div', {},
+                h('div', { style: { ...sub, padding: '2px 0' } }, h('b', {}, '扫描 ' + r.scanned + ' 个：'),
+                  'gold ' + (tot.gold || 0) + '　usable ' + (tot.usable || 0) + '　weak ' + (tot.weak || 0) + '　reject ' + (tot.reject || 0) + '　合计 ' + (tot.gb || 0) + ' GB'),
+                h('div', { style: { marginTop: 6, overflowX: 'auto' } },
+                  h('table', { style: { borderCollapse: 'collapse', fontSize: 11, width: '100%' } },
+                    h('thead', {}, h('tr', {}, ['分', '判定', '文件', '规格'].map(function (x, i) {
+                      return h('th', { key: i, style: { textAlign: 'left', padding: '2px 6px', color: 'var(--dsw-alias-label-secondary)', fontWeight: 500 } }, x);
+                    }))),
+                    h('tbody', {}, (r.rows || []).slice(0, 20).map(function (x, i) {
+                      const bits = [
+                        x.width ? x.width + '×' + x.height : null,
+                        x.fps ? x.fps + 'fps' : null,
+                        x.durationSec ? Math.round(x.durationSec) + 's' : null,
+                        x.bitRate ? Math.round(x.bitRate / 1000) + 'kbps' : null,
+                        Math.round((x.sizeBytes || 0) / 1024 / 1024) + 'MB',
+                      ].filter(Boolean).join(' ');
+                      return h('tr', { key: i },
+                        h('td', { style: { padding: '2px 6px' } }, String(x.score)),
+                        h('td', { style: { padding: '2px 6px' } }, x.ok ? (x.verdict || '—') : '读取失败'),
+                        h('td', { style: { padding: '2px 6px', fontFamily: 'ui-monospace,Consolas,monospace' } }, String(x.file).split(/[\\/]/).pop()),
+                        h('td', { style: { padding: '2px 6px' } }, bits),
+                      );
+                    })),
+                  )
+                ),
               );
             })(),
           ),

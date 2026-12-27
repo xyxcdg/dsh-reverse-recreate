@@ -32,7 +32,7 @@ const imgmod = await import(u('lib/image.js'));
 const admod = await import(u('lib/adobe.js'));
 
 console.log('\n[1] 工具与导出');
-ok(core.toolDefinitions.length === 15, 'toolDefinitions = 15', 'got ' + core.toolDefinitions.length);
+ok(core.toolDefinitions.length >= 15, 'toolDefinitions ≥ 15', 'got ' + core.toolDefinitions.length);
 for (const n of ['rr_deep', 'rr_identify', 'rr_edl', 'rr_delete', 'rr_image', 'rr_adobe']) {
   ok(core.toolDefinitions.some((t) => t.name === n), '工具存在 ' + n);
 }

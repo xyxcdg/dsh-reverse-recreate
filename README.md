@@ -14,7 +14,7 @@
 | 项目经理（排期、分工、验收） | `rr_plan` 生成阶段 + 任务 DAG + 单 agent 执行序 + 里程碑验收 |
 | 交付规格书 | `rr_spec` 输出 1:1 复刻规格 Markdown |
 
-## 二、十五个工具（v2 新增 6 个）
+## 二、二十个工具（v2 新增 6 个，v3 新增 5 个）
 
 ### 原有 9 个（v1）
 
@@ -40,6 +40,25 @@
 | `rr_delete` | **删除与恢复**：删整个项目（移到 `state/trash/<批次>/` 可恢复）、删单条维度记录、列回收区、从批次恢复 | `op`=project\|record\|list-trash\|restore，`project` `dim` `batch` |
 | `rr_image` | **图片全方位取证**：技术规格/色彩（主色板 TOP8·直方图·色温·暗角）/质感（锐度·噪声·块效应）/构图（九宫格·对称度）/指纹（aHash·dHash·pHash）/EXIF；图片库 scope=scan\|trace\|enroll\|list\|delete | `op`，`file`，`project` `size` `threshold` |
 | `rr_adobe` | **Adobe 联动**：AE 独立 JSX（按镜头建合成/图层、调色调整层，无 alert 不卡无界面）、AE 高层动作 steps（`marker.add` 切点标记 + `grade.filmic`/`color.grade`）、PR 序列配方（`pr.seq.build` 逐镜 in/out + `pr.seq.markers`）、PS 调色建议数值 | `op`=from-video\|steps\|jsx\|from-image，`file`/`project`，`compName` `seqName` |
+
+### v3 新增 5 个
+
+| 工具 | 作用 | 关键参数 |
+| --- | --- | --- |
+| `rr_audio` | **音频全方位取证**：①响度 EBU R128（积分 LUFS / 响度范围 LRA / 真峰值 dBFS / 均值·最大电平 / 余量）并与短视频 -14、广播 -23 LUFS 基准算差；②结构分段（50ms 窗 RMS + 过零率 → 静音段 / 人声段 / 音乐段，全部带毫秒起止）；③节奏（onset 峰 → 节拍点毫秒表、拍间隔中位数、BPM、稳定度）；④**卡点对齐**：项目已跑过 `rr_deep` 时自动把切点与节拍点对齐，给 50/100/250ms 命中率与平均偏移；⑤机械判据（过响/过轻/削波风险/动态过大/不是卡点剪法） | `file`，可选 `project`（借切点做卡点）`maxSeconds` |
+| `rr_shots` | **镜头关键帧导出**：把帧级取证的镜头表变成可看的图片证据——每镜抽 N 帧（默认 3：10%/50%/90%，可 1–5）存 `sh003_b.jpg`，并生成联系表 `_sheet.jpg`（平铺黑底）+ `manifest.json`。取证里的「主色 #c4c5d6 / 亮度 0.70」必须能对回真实画面才可验收 | `file` 或 `project`，`out` `perShot` `maxShots` `cols` `sheet` `scale` `accurate` |
+| `rr_match` | **复刻对拍验收（做完了必须验）**：op=video 逐项对拍原片与成品——时长差(ms)、镜头数差、切点对齐（归一时间轴贪心匹配 → 命中率/平均偏移/最大偏移/缺失与多出）、10 段色彩弧差（RGB 距离/亮度/饱和/色温）、镜头时长分布余弦相似度、运动量差 → 加权机械分 0–100 + 判定（可交付/需小修/需大修/不复刻）+ 待修清单；op=image 两版图的 pHash·dHash·aHash 距离 + 亮度饱和对比色温差 | `op`=video\|image，`ref` `test`（路径或项目 id），`project` `tolSec` |
+| `rr_style` | **风格档案**：一组同风格素材（同作者/同系列/同账号）→ 统一风格向量（亮度/饱和/对比/色温/色调/噪声/锐度/块效应/暗角/镜长中位/切点密度/响度/BPM）+ ①一致性（每维 cv 与总一致性）②离群条目（中位+MAD 判定，哪一条不像这一批）③可执行参数（PS 曲线/色相饱和/色彩平衡数值、AE grade.filmic 的 vibrance+exposure、剪辑节奏指标、音频目标 LUFS） | `files[]` 或 `dir`，`max` `project` `size` |
+| `rr_batch` | **素材池批量体检**：扫目录（可递归）逐个取规格（宽高/帧率/时长/码率/编码/采样率/声道/体积），给可解释价值分 0–100（分辨率、码率、时长合适度、帧率、是否有音轨、编码各加权），判定 gold(≥80)/usable(≥55)/weak(≥30)/reject，输出按分排序表 + 四档数量 + 总体积。用途：一堆素材先判「哪些够格用、哪些是废料」 | `dir`，`recursive` `max` `minScore` `project` |
+
+### 常用配合链路
+
+| 目标 | 工具顺序 |
+| --- | --- |
+| 把一个视频彻底摸清 | `rr_deep`（帧级）→ `rr_audio`（声音+卡点）→ `rr_shots`（抽帧看图）→ `rr_identify`（是什么） |
+| 复刻并验收 | `rr_deep` → `rr_edl`（EDL/ffmpeg/AE）→ 做出成品 → `rr_match`（对拍打分） |
+| 做同风格的一批 | `rr_style`（抽统一向量+离群）→ `rr_batch`（筛够格素材）→ `rr_adobe`（AE/PR 落地） |
+| 设计稿/封面 | `rr_image`（取证）→ `rr_match op=image`（与参考图对拍）→ `rr_adobe op=from-image`（PS 数值） |
 
 ### 认源覆盖范围与边界（诚实说明）
 
@@ -81,6 +100,8 @@ P1 侦察取数  →  P2 逐维建档（全方位逆向）  →  P3 逐维复刻
 3. **完整度条**：只统计核心维度，填满 100% 才建议出规格。
 4. **三个产出按钮**：生成 1:1 复刻规格 / 生成工程性生产方案 / 刷新；结果直接在面板内预览。
 5. 项目列表可随时打开历史档案继续填。
+6. **取证区（v2/v3）**：帧级深度取证 / 生成复刻配方 / 认源 / 音频取证 / 关键帧导出+联系表 / 复刻对拍验收 / 风格档案 / 素材池批量体检——每张卡都直接出可核数字与落盘路径。
+7. **回收区**：被删项目列在这里，一键恢复。
 
 ## 五、数据落盘
 
@@ -94,6 +115,11 @@ P1 侦察取数  →  P2 逐维建档（全方位逆向）  →  P3 逐维复刻
   <id>.image.json           图片取证结果
   <id>.edl / .ae.jsx / .recipe.md / .grade.json / .rhythm.json   1:1 复刻产物
   <id>.adobe.json           AE steps + PR 配方
+  <id>.audio.json           音频取证结果（rr_audio 落盘）
+  <id>.shots.json           关键帧导出清单（含联系表路径与每帧时间/主色）
+  <id>.match.json           对拍验收报告（分数/判定/逐项差）
+  <id>.style.json           风格档案（统一向量/一致性/离群/可执行参数）
+  <id>.batch.json           素材池体检结果（逐文件价值分）
   trash/<批次>/             被删项目（移入此处，可恢复；不会物理删除）
   images.json               图片库（pHash/dHash 索引）
   refs/                     音视频参考库（provenance 指纹）
@@ -135,15 +161,14 @@ node verify-routes.mjs      # 路由契约：假 ctx 起真 HTTP 服务，走完
 node verify-guard.mjs       # 覆盖保护：guess 不冲人工值、force 才覆盖、加权完整度增量
 ```
 
-四个脚本都随包发布、可直接在插件根目录运行。必须全绿（当前 `verify-core` = ALL PASS 457/457、`smoke` = 63/63、`verify-routes` = 27/27、`verify-guard` = 10/10）。
-
-v2 新增第五个自检：
+v2 / v3 各补一个自检：
 
 ```bash
-node verify-v2.mjs          # 新能力：帧级取证/认源源表/1:1复刻配方/删除恢复/图片取证/Adobe配方
+node verify-v2.mjs          # 帧级取证/认源源表/1:1复刻配方/删除恢复/图片取证/Adobe配方
+node verify-v3.mjs          # 音频取证/关键帧导出/对拍验收/风格档案/素材池体检（全部真文件真跑）
 ```
 
-五套全绿（当前 `verify-core` 457/457、`smoke` 106/106、`verify-routes` 37/37、`verify-guard` 10/10、`verify-v2` 52/52）。
+六套全绿（当前 `verify-core` 457/457、`smoke` 136/136、`verify-routes` 37/37、`verify-guard` 10/10、`verify-v2` 52/52、`verify-v3` 54/54）。`verify-v3` 里的 ffmpeg 段落缺工具时按 SKIP 计、不判失败，但仍会打印缺什么。
 
 ## 八、HTTP 路由（`/reverse-recreate`）
 
@@ -152,6 +177,8 @@ node verify-v2.mjs          # 新能力：帧级取证/认源源表/1:1复刻配
 写操作（POST，需请求头 `X-RR: 1` 防 CSRF）：`/api/project`、`/api/record`（返回 `recorded`/`unknown`/`skipped`）、`/api/set`、`/api/spec`、`/api/plan`、`/api/probe`、`/api/analyze`。
 
 新增路由（v2）：`POST /api/deep`、`POST /api/identify`、`POST /api/edl`（均为异步作业 202+jobId，轮询 `/api/job`）；`POST /api/image`（同步单图取证）；`POST /api/project-del`、`POST /api/record-del`、`POST /api/trash`（`{restore:batch}` 恢复，不带则列回收区）；`GET /api/trash`。
+
+新增路由（v3）：`POST /api/audio`、`POST /api/shots`、`POST /api/match`、`POST /api/style`、`POST /api/batch`（除 `match op=image` 同步返回外都是异步作业 202+jobId）；带 `project` 时结果自动落盘到 `state/projects/<id>.<kind>.json`。
 
 ### 异步分析作业（`/api/analyze` → `/api/job`）
 

@@ -20,6 +20,7 @@ import { toolDefinitions, api, ROOT } from './lib/core.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PREFIX = '/reverse-recreate';
 const JOB_DIR = path.join(ROOT, 'state', 'jobs');
+const PROJ_DIR = path.join(ROOT, 'state', 'projects');
 const JOB_RUNNER = path.join(__dirname, 'lib', 'job-runner.mjs');
 const MAX_LIVE_JOBS = 4;        // 同时运行的子进程作业上限（防 fork 炸弹）
 const JOB_MAX_AGE_MS = 24 * 3600 * 1000; // 作业文件保留 24h
@@ -223,6 +224,30 @@ function startJob({ type = 'analyze', file, sample = null, opts = null, project 
         finish(scan && scan.ok ? api.renderRecipe(scan, opts || {}) : { ok: false, note: (scan && scan.note) || '取证失败' });
       } else if (type === 'image') {
         finish(api.imageScan(file, opts || {}));
+      } else if (type === 'audio') {
+        const r = api.audioScan(file, opts || {});
+        if (r && r.ok && project) {
+          try {
+            const out = path.join(PROJ_DIR, project + '.audio.json');
+            fs.writeFileSync(out, JSON.stringify({ at: nowIso(), audio: r }, null, 2), 'utf8');
+          } catch { /* ignore */ }
+        }
+        finish(r);
+      } else if (type === 'shots') {
+        const o = opts || {};
+        const sc = o.scan && o.scan.ok ? o.scan : api.frameScan(file, o);
+        finish(sc && sc.ok ? api.exportShotFrames(sc, o) : { ok: false, note: (sc && sc.note) || '取证失败' });
+      } else if (type === 'match') {
+        const o = opts || {};
+        const A = api.frameScan(file, o);
+        const B = o.test ? api.frameScan(o.test, o) : null;
+        finish((A && A.ok && B && B.ok) ? api.matchVideo(A, B, o) : { ok: false, note: '对拍失败：' + ((A && A.note) || (B && B.note) || '无法读取') });
+      } else if (type === 'style') {
+        const o = opts || {};
+        const files = Array.isArray(o.files) ? o.files.filter(Boolean) : [];
+        finish(files.length ? api.styleProfile(files, o) : { ok: false, note: '没有可用素材文件。' });
+      } else if (type === 'batch') {
+        finish(api.batchProbe(file, opts || {}));
       } else {
         finish(api.analyzeFile(file, { sample }));
       }
@@ -261,6 +286,22 @@ function startIdentifyJob(file, opts, project) {
 }
 function startEdlJob(file, opts) {
   return startJob({ type: 'edl', file, opts });
+}
+
+function startAudioJob(file, opts, project) {
+  return startJob({ type: 'audio', file, opts, project });
+}
+function startShotsJob(file, opts, project) {
+  return startJob({ type: 'shots', file, opts, project });
+}
+function startMatchJob(file, opts, project) {
+  return startJob({ type: 'match', file, opts, project });
+}
+function startStyleJob(file, opts, project) {
+  return startJob({ type: 'style', file, opts, project });
+}
+function startBatchJob(dir, opts, project) {
+  return startJob({ type: 'batch', file: dir, opts, project });
 }
 
 function readJobOutcome(id) {
@@ -458,6 +499,73 @@ const POST_ROUTES = {
     } catch (e) {
       return { status: 500, payload: { ok: false, error: String((e && e.message) || e) } };
     }
+  },
+
+  // 音频取证（响度/结构/节拍/卡点）：异步作业
+  '/api/audio': (b) => {
+    if (!b.file) return { status: 400, payload: { ok: false, error: '缺少 file' } };
+    const opts = {};
+    if (b.maxSeconds != null) opts.maxSeconds = Number(b.maxSeconds);
+    // 项目里已有帧级取证时，把切点借去做卡点对齐
+    if (b.project) {
+      try {
+        const sc = api.loadFrameScan(b.project);
+        if (sc && Array.isArray(sc.cuts) && sc.cuts.length) {
+          opts.cuts = sc.cuts.map((c) => ({ ms: c.ms != null ? c.ms : Math.round((c.sec || 0) * 1000) }));
+        }
+      } catch { /* ignore */ }
+    }
+    const r = startAudioJob(b.file, opts, b.project || null);
+    if (r.limited) return { status: 429, payload: { ok: false, error: `同时运行的分析作业已达上限（${r.max}），请等前一个跑完再试` } };
+    return { status: 202, payload: { ok: true, jobId: r.jobId, status: 'running' } };
+  },
+
+  // 镜头关键帧导出 + 联系表：异步作业
+  '/api/shots': (b) => {
+    if (!b.file && !b.project) return { status: 400, payload: { ok: false, error: '需要 file 或 project' } };
+    const opts = {
+      out: b.out, perShot: b.perShot, maxShots: b.maxShots,
+      cols: b.cols, sheet: b.sheet !== false, scale: b.scale, accurate: !!b.accurate,
+    };
+    const r = startShotsJob(b.file || null, opts, b.project || null);
+    if (r.limited) return { status: 429, payload: { ok: false, error: `同时运行的分析作业已达上限（${r.max}），请等前一个跑完再试` } };
+    return { status: 202, payload: { ok: true, jobId: r.jobId, status: 'running' } };
+  },
+
+  // 复刻对拍验收：异步作业
+  '/api/match': (b) => {
+    if (!b.ref || !b.test) return { status: 400, payload: { ok: false, error: '缺少 ref 或 test' } };
+    if (b.op === 'image') {
+      try {
+        const r = api.matchImage(b.ref, b.test, { size: b.size });
+        return { status: 200, payload: Object.assign({ ok: true }, r) };
+      } catch (e) {
+        return { status: 500, payload: { ok: false, error: String((e && e.message) || e) } };
+      }
+    }
+    const opts = { test: b.test, tolSec: b.tolSec, sensitive: !!b.sensitive, maxCuts: b.maxCuts };
+    const r = startMatchJob(b.ref, opts, b.project || null);
+    if (r.limited) return { status: 429, payload: { ok: false, error: `同时运行的分析作业已达上限（${r.max}），请等前一个跑完再试` } };
+    return { status: 202, payload: { ok: true, jobId: r.jobId, status: 'running' } };
+  },
+
+  // 风格档案：异步作业
+  '/api/style': (b) => {
+    const files = Array.isArray(b.files) ? b.files.filter(Boolean) : [];
+    if (!files.length && !b.dir) return { status: 400, payload: { ok: false, error: '需要 files 或 dir' } };
+    const opts = { files, dir: b.dir, max: b.max, size: b.size, maxCuts: b.maxCuts, maxSeconds: b.maxSeconds };
+    const r = startStyleJob(null, opts, b.project || null);
+    if (r.limited) return { status: 429, payload: { ok: false, error: `同时运行的分析作业已达上限（${r.max}），请等前一个跑完再试` } };
+    return { status: 202, payload: { ok: true, jobId: r.jobId, status: 'running' } };
+  },
+
+  // 素材池批量体检：异步作业
+  '/api/batch': (b) => {
+    if (!b.dir) return { status: 400, payload: { ok: false, error: '缺少 dir' } };
+    const opts = { recursive: !!b.recursive, max: b.max, minScore: b.minScore };
+    const r = startBatchJob(b.dir, opts, b.project || null);
+    if (r.limited) return { status: 429, payload: { ok: false, error: `同时运行的分析作业已达上限（${r.max}），请等前一个跑完再试` } };
+    return { status: 202, payload: { ok: true, jobId: r.jobId, status: 'running' } };
   },
 
   // 删除项目（移到回收区）

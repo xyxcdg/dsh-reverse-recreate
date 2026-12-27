@@ -64,7 +64,7 @@ async function waitJob(id, maxTry = 240, interval = 500) {
 const results = [];
 function chk(name, cond, extra) { results.push([name, !!cond, extra]); console.log((cond ? '✓ ' : '✗ ') + name + (extra ? ' ' + extra : '')); }
 
-chk('tools 注册数为 15', captured.tools.length === 15, '=' + captured.tools.length + ' [' + captured.tools.join(',') + ']');
+chk('tools 注册数为 20', captured.tools.length === 20, '=' + captured.tools.length + ' [' + captured.tools.join(',') + ']');
 chk('rr_analyze 已注册', captured.tools.includes('rr_analyze'));
 
 // 1. status 自检
@@ -72,7 +72,7 @@ let r = await hit('GET', '/api/status');
 let st = null; try { st = JSON.parse(r.body); } catch {}
 chk('GET /api/status 200', r.status === 200, 'st=' + r.status);
 chk('status 带 version', st && typeof st.version === 'string' && st.version.length > 0, st && st.version);
-chk('status 带 mount 自检', st && st.mount && st.mount.tools === 15 && st.mount.routes === true, st && JSON.stringify(st.mount));
+chk('status 带 mount 自检', st && st.mount && st.mount.tools === 20 && st.mount.routes === true, st && JSON.stringify(st.mount));
 
 // 2. schema
 r = await hit('GET', '/api/schema');
