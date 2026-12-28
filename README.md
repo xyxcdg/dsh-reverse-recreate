@@ -55,7 +55,7 @@
 
 | 工具 | 作用 | 关键参数 |
 | --- | --- | --- |
-| `rr_vindex` | **本地视觉检索索引 + 全级别指纹**（认真人电影/电视剧/游戏CG/二创的画面出处，**零 key、完全离线**）。三级匹配：①**文件级**——整文件 SHA-256（分块读，单文件上限 20GB）完全一致直接判「同一文件」，置信度 1.0；②**帧级**——每帧 pHash/dHash/aHash，查询时全库汉明近邻 + 多帧投票得出「作品 + 时间偏移 + 命中率 + 置信度」，自动判混剪；③**元数据级**——宽高/帧率/时长/字节数/mtime 一并入库。`op=scan` 一次扫整个素材目录把**全部源片**建档（大文件自动压帧数、size+mtime 未变自动跳过、只缺文件级指纹时只补哈希不重抽帧、单文件失败不中断）；`op=enroll` 建单个；`op=query` 三级匹配；`op=list`/`op=delete` 管理。黑场/纯色/淡出帧自动跳过（否则撞图） | `op`=scan\|enroll\|query\|list\|delete，`dir` `file` `title` `samples` `maxDist` `exact` `recursive` `max` `skipExisting` `project` |
+| `rr_vindex` | **本地视觉检索索引 + 全级别指纹**（认真人电影/电视剧/游戏CG/二创的画面出处，**零 key、完全离线**）。三级匹配：①**文件级**——整文件 SHA-256（分块读，单文件上限 20GB）完全一致直接判「同一文件」，置信度 1.0；②**帧级**——每帧 pHash/dHash/aHash，抽帧步长按体积分档（>1GB 2s / >200MB 1s / 其余 0.5s，长片再按 600 帧上限自动放宽），查询时全库汉明近邻 + 多帧投票得出「作品 + 时间偏移 + 命中率 + 置信度」，偏移只用强命中（汉明 ≤10）计算、自动判混剪；③**元数据级**——宽高/帧率/时长/字节数/mtime 一并入库。`op=scan` 一次扫整个素材目录把**全部源片**建档（size+mtime 与指纹版本都未变才跳过、只缺文件级指纹时只补哈希不重抽帧、单文件失败不中断）；`op=enroll` 建单个；`op=query` 三级匹配；`op=list`/`op=delete` 管理。黑场/纯色/淡出帧自动跳过（否则撞图） | `op`=scan\|enroll\|query\|list\|delete，`dir` `file` `title` `samples` `maxDist` `exact` `recursive` `max` `skipExisting` `project` |
 
 ### 常用配合链路
 
