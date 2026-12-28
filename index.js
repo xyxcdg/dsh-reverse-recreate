@@ -471,6 +471,11 @@ const POST_ROUTES = {
     if (b.maxSeconds != null) opts.maxSeconds = Number(b.maxSeconds);
     if (b.skipAnime != null) opts.skipTraceMoe = !!b.skipAnime;
     if (b.skipLocal != null) opts.skipLocal = !!b.skipLocal;
+    if (b.skipOnline != null) opts.skipOnline = !!b.skipOnline;
+    if (b.skipVindex != null) opts.skipVindex = !!b.skipVindex;
+    if (b.skipAcr != null) opts.skipAcr = !!b.skipAcr;
+    if (b.maxDist != null) opts.maxDist = Number(b.maxDist);
+    if (b.onlineUrl) opts.onlineUrl = String(b.onlineUrl);
     if (b.project) {
       try {
         const sc = api.loadFrameScan(b.project);
@@ -573,6 +578,31 @@ const POST_ROUTES = {
     if (!b.project && !b.id) return { status: 400, payload: { ok: false, error: '缺少 project' } };
     try {
       return { status: 200, payload: Object.assign({ ok: true }, api.deleteProject(b.project || b.id)) };
+    } catch (e) {
+      return { status: 500, payload: { ok: false, error: String((e && e.message) || e) } };
+    }
+  },
+
+  // 本地视觉检索索引（认真人影视/游戏CG画面）：同步（建库几十帧、查询几帧）
+  '/api/vindex': (b) => {
+    const op = String(b.op || 'list').toLowerCase();
+    try {
+      if (op === 'enroll') {
+        if (!b.file) return { status: 400, payload: { ok: false, error: '缺少 file' } };
+        return { status: 200, payload: Object.assign({ ok: true }, api.enrollVideo(b.file, { title: b.title, stepSec: b.stepSec, maxFrames: b.maxFrames })) };
+      }
+      if (op === 'query') {
+        if (!b.file) return { status: 400, payload: { ok: false, error: '缺少 file' } };
+        return { status: 200, payload: Object.assign({ ok: true }, api.queryVideo(b.file, { samples: b.samples, maxDist: b.maxDist, entryId: b.entryId })) };
+      }
+      if (op === 'list' || op === '') {
+        return { status: 200, payload: Object.assign({ ok: true }, api.vindexStats()) };
+      }
+      if (op === 'delete') {
+        if (!b.id) return { status: 400, payload: { ok: false, error: '缺少 id' } };
+        return { status: 200, payload: Object.assign({ ok: true }, api.removeVindex(b.id)) };
+      }
+      return { status: 400, payload: { ok: false, error: '未知 op：' + op } };
     } catch (e) {
       return { status: 500, payload: { ok: false, error: String((e && e.message) || e) } };
     }
