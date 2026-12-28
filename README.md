@@ -51,11 +51,11 @@
 | `rr_style` | **风格档案**：一组同风格素材（同作者/同系列/同账号）→ 统一风格向量（亮度/饱和/对比/色温/色调/噪声/锐度/块效应/暗角/镜长中位/切点密度/响度/BPM）+ ①一致性（每维 cv 与总一致性）②离群条目（中位+MAD 判定，哪一条不像这一批）③可执行参数（PS 曲线/色相饱和/色彩平衡数值、AE grade.filmic 的 vibrance+exposure、剪辑节奏指标、音频目标 LUFS） | `files[]` 或 `dir`，`max` `project` `size` |
 | `rr_batch` | **素材池批量体检**：扫目录（可递归）逐个取规格（宽高/帧率/时长/码率/编码/采样率/声道/体积），给可解释价值分 0–100（分辨率、码率、时长合适度、帧率、是否有音轨、编码各加权），判定 gold(≥80)/usable(≥55)/weak(≥30)/reject，输出按分排序表 + 四档数量 + 总体积。用途：一堆素材先判「哪些够格用、哪些是废料」 | `dir`，`recursive` `max` `minScore` `project` |
 
-### v4 新增 1 个
+### v4 新增 1 个（v5 起扩成「全级别指纹」）
 
 | 工具 | 作用 | 关键参数 |
 | --- | --- | --- |
-| `rr_vindex` | **本地视觉检索索引**（认真人电影/电视剧/游戏CG/二创的画面出处，**零 key、完全离线**）：`op=enroll` 把已知出处的源片按自适应步长抽帧（最多 600 帧，2 小时影片自动放宽步长）算每帧 pHash/dHash/aHash 落 `state/vindex/`；`op=query` 对待查片段抽帧 → 全库汉明近邻 → 多帧投票得出「作品 + 时间偏移 + 命中率 + 置信度」，并自动判混剪；黑场/纯色/淡出帧自动跳过（否则撞图）。先 enroll 你确认过出处的原片，之后同源片段（含重编码二创）即可定位到源片第几秒 | `op`=enroll\|query\|list\|delete，`file` `title` `samples` `maxDist` `project` |
+| `rr_vindex` | **本地视觉检索索引 + 全级别指纹**（认真人电影/电视剧/游戏CG/二创的画面出处，**零 key、完全离线**）。三级匹配：①**文件级**——整文件 SHA-256（分块读，单文件上限 20GB）完全一致直接判「同一文件」，置信度 1.0；②**帧级**——每帧 pHash/dHash/aHash，查询时全库汉明近邻 + 多帧投票得出「作品 + 时间偏移 + 命中率 + 置信度」，自动判混剪；③**元数据级**——宽高/帧率/时长/字节数/mtime 一并入库。`op=scan` 一次扫整个素材目录把**全部源片**建档（大文件自动压帧数、size+mtime 未变自动跳过、只缺文件级指纹时只补哈希不重抽帧、单文件失败不中断）；`op=enroll` 建单个；`op=query` 三级匹配；`op=list`/`op=delete` 管理。黑场/纯色/淡出帧自动跳过（否则撞图） | `op`=scan\|enroll\|query\|list\|delete，`dir` `file` `title` `samples` `maxDist` `exact` `recursive` `max` `skipExisting` `project` |
 
 ### 常用配合链路
 
@@ -69,7 +69,7 @@
 ### 认源覆盖范围与边界（诚实说明）
 
 - **动漫/番剧**：`trace.moe` 公开接口，免 key，已实测可用（多帧投票 + AniList 元数据补全）。
-- **真人影视 / 游戏CG / 二创**：没有免费公开的通用帧识别接口 —— 三条可自持的路：①`rr_identify op=enroll` 音视频指纹库；②**`rr_vindex` 本地视觉索引**（v4，画面 → 作品 + 时间偏移，零 key）；③`RR_TRACE_URL` 自建代理（仓库自带 `acr-proxy.mjs`，一条命令起服务：`node acr-proxy.mjs --port 8771`，设 `RR_TRACE_URL=http://127.0.0.1:8771/identify`）。
+- **真人影视 / 游戏CG / 二创**：没有免费公开的通用帧识别接口 —— 三条可自持的路：①`rr_identify op=enroll` 音视频指纹库；②**`rr_vindex` 本地视觉索引**（v5 起含文件级 SHA-256 + 帧级 pHash，画面 → 作品 + 时间偏移，零 key）；③`RR_TRACE_URL` 自建代理（仓库自带 `acr-proxy.mjs`，一条命令起服务：`node acr-proxy.mjs --port 8771`，设 `RR_TRACE_URL=http://127.0.0.1:8771/identify`）。
 - **ACRCloud 音乐识别**（v4，需 key）：`RR_ACR_HOST` / `RR_ACR_KEY` / `RR_ACR_SECRET`（或写进 `state/acr.json`，插件只读不写）。**它只认音乐/BGM（曲名·艺术家·专辑·曲内偏移），不认影视画面** —— 那是 `rr_vindex` 的活；没配 key 时如实标 needKey，不影响视觉检索。签名器已用 RFC 2202 向量与长度断言验过，但真实联网识别需你的 key 才能实测。
 - **音乐/BGM**：本地指纹（spectral peak 星座图，见 provenance.js）或 audd（需 `RR_AUDD_TOKEN`）。
 - **插画/漫画/游戏立绘**：SauceNAO（需 `RR_SAUCENAO_KEY`）。
@@ -173,9 +173,10 @@ v2 / v3 各补一个自检：
 ```bash
 node verify-v2.mjs          # 帧级取证/认源源表/1:1复刻配方/删除恢复/图片取证/Adobe配方
 node verify-v3.mjs          # 音频取证/关键帧导出/对拍验收/风格档案/素材池体检（全部真文件真跑）
+node verify-v5.mjs          # 全级别指纹：文件级 SHA-256 / 同字节不同路径 / 裁剪重编码帧级定位 / 批量建档幂等
 ```
 
-七套全绿（当前 `verify-core` 457/457、`smoke` 141/141、`verify-routes` 37/37、`verify-guard` 10/10、`verify-v2` 52/52、`verify-v3` 54/54、`verify-v4` 42/42）。`verify-v3` 里的 ffmpeg 段落缺工具时按 SKIP 计、不判失败，但仍会打印缺什么；`verify-v4` 用真实样本视频实测视觉索引（自带自清理，不污染 state）。
+八套全绿（当前 `verify-core` 457/457、`smoke` 141/141、`verify-routes` 37/37、`verify-guard` 10/10、`verify-v2` 52/52、`verify-v3` 54/54、`verify-v4` 42/42、`verify-v5` 全部通过）。`verify-v3` 里的 ffmpeg 段落缺工具时按 SKIP 计、不判失败，但仍会打印缺什么；`verify-v4`/`verify-v5` 用真实样本视频实测（自带自清理，不污染 state）。
 
 ## 八、HTTP 路由（`/reverse-recreate`）
 
@@ -188,6 +189,8 @@ node verify-v3.mjs          # 音频取证/关键帧导出/对拍验收/风格�
 新增路由（v3）：`POST /api/audio`、`POST /api/shots`、`POST /api/match`、`POST /api/style`、`POST /api/batch`（除 `match op=image` 同步返回外都是异步作业 202+jobId）；带 `project` 时结果自动落盘到 `state/projects/<id>.<kind>.json`。
 
 新增路由（v4）：`POST /api/vindex`（`{op:'enroll'|'query'|'list'|'delete', file, title, id}`，同步返回——建库几十帧、查询几帧）；`POST /api/identify` 额外接受 `skipVindex` / `skipAcr` / `maxDist` / `onlineUrl`。自建识别服务 `acr-proxy.mjs` 自带 `GET /health`、`GET /index`、`POST /identify|enroll|query`（契约与 `RR_TRACE_URL` 钩子一致）。
+
+v5 起 `/api/vindex` 增加 `op:'scan'`（`{dir, recursive, max, skipExisting}`，批量扫目录建档，同步返回汇总）。
 
 ### 异步分析作业（`/api/analyze` → `/api/job`）
 

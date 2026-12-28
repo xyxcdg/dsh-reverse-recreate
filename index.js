@@ -587,13 +587,17 @@ const POST_ROUTES = {
   '/api/vindex': (b) => {
     const op = String(b.op || 'list').toLowerCase();
     try {
+      if (op === 'scan') {
+        if (!b.dir) return { status: 400, payload: { ok: false, error: '缺少 dir' } };
+        return { status: 200, payload: Object.assign({ ok: true }, api.enrollVideoDir(b.dir, { recursive: b.recursive !== false, max: b.max, maxFrames: b.maxFrames, skipExisting: b.skipExisting !== false })) };
+      }
       if (op === 'enroll') {
         if (!b.file) return { status: 400, payload: { ok: false, error: '缺少 file' } };
         return { status: 200, payload: Object.assign({ ok: true }, api.enrollVideo(b.file, { title: b.title, stepSec: b.stepSec, maxFrames: b.maxFrames })) };
       }
       if (op === 'query') {
         if (!b.file) return { status: 400, payload: { ok: false, error: '缺少 file' } };
-        return { status: 200, payload: Object.assign({ ok: true }, api.queryVideo(b.file, { samples: b.samples, maxDist: b.maxDist, entryId: b.entryId })) };
+        return { status: 200, payload: Object.assign({ ok: true }, api.queryVideo(b.file, { samples: b.samples, maxDist: b.maxDist, entryId: b.entryId, exact: b.exact !== false })) };
       }
       if (op === 'list' || op === '') {
         return { status: 200, payload: Object.assign({ ok: true }, api.vindexStats()) };
