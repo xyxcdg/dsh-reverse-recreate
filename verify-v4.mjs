@@ -62,7 +62,9 @@ if (!fs.existsSync(V1)) {
   enrolledId = e && e.ok ? e.id : null;
   ok(e.ok === true, 'enroll 成功', e.ok ? `${e.frameCount} 帧 / 步长 ${e.stepSec}s / ${e.durationSec}s` : e.note);
   ok(e.ok && e.frameCount >= 20, '关键帧数 ≥ 20', 'got ' + (e.frameCount || 0));
-  ok(e.ok && e.stepSec >= 2, '步长自适应下限 2s', 'step=' + (e.stepSec || '?'));
+  // v5.1 起步长下限按文件体积分档（>1GB 2s / >200MB 1s / 其余 0.5s）：
+  // 密采样是为了让短片段能定位回源片，所以这里验「落在分档区间内」而不是「≥2s」。
+  ok(e.ok && e.stepSec > 0 && e.stepSec <= 2, '步长按体积分档（0.5–2s 区间内）', 'step=' + (e.stepSec || '?'));
 
   const q = queryVideo(V1, { samples: 5 });
   ok(q.ok === true, 'query 对自身命中', q.ok ? `best=${q.best && q.best.title} 置信 ${q.best && q.best.confidence} 命中 ${q.best && q.best.matchedFrames}/${q.best && q.best.totalFrames} 距离 ${q.best && q.best.meanDist}` : q.note);
@@ -73,7 +75,9 @@ if (!fs.existsSync(V1)) {
   ok(q.ok && q.best && Math.abs(q.best.offsetSpreadMs) <= 2500, '时间偏移收敛', q.best && `offset ${q.best.offsetMs}ms ±${q.best.offsetSpreadMs}`);
 
   if (fs.existsSync(V2)) {
-    const q2 = queryVideo(V2, { samples: 5 });
+    // 只比 V1 这一条：真实库里 V2 自己也可能已建档，那不叫「误命中」而是合法的文件级命中，
+    // 会让这条断言失去意义。限定 entryId 后，命中与否只反映帧级指纹的区分力。
+    const q2 = queryVideo(V2, { samples: 5, entryId: enrolledId });
     ok(q2.ok === true, '另一支视频 query 正常返回', q2.ok ? 'best=' + (q2.best ? q2.best.title + ' conf=' + q2.best.confidence : '无命中') : q2.note);
     const wrongHit = q2.ok && q2.best && q2.best.matchedFrames >= Math.ceil(q2.best.totalFrames * 0.6) && q2.best.offsetSpreadMs <= 4000;
     ok(!wrongHit, '不同视频不产生「可靠误命中」', q2.ok ? (q2.best ? `命中 ${q2.best.matchedFrames}/${q2.best.totalFrames} 离散±${q2.best.offsetSpreadMs}ms` : '无候选') : '');

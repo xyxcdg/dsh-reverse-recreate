@@ -176,7 +176,7 @@ node verify-v3.mjs          # 音频取证/关键帧导出/对拍验收/风格�
 node verify-v5.mjs          # 全级别指纹：文件级 SHA-256 / 同字节不同路径 / 裁剪重编码帧级定位 / 批量建档幂等
 ```
 
-八套全绿（当前 `verify-core` 457/457、`smoke` 141/141、`verify-routes` 37/37、`verify-guard` 10/10、`verify-v2` 52/52、`verify-v3` 54/54、`verify-v4` 42/42、`verify-v5` 全部通过）。`verify-v3` 里的 ffmpeg 段落缺工具时按 SKIP 计、不判失败，但仍会打印缺什么；`verify-v4`/`verify-v5` 用真实样本视频实测（自带自清理，不污染 state）。
+八套全绿（当前 `verify-core` 457/457、`smoke` 141/141、`verify-routes` 37/37、`verify-guard` 10/10、`verify-v2` 52/52、`verify-v3` 54/54、`verify-v4` 42/42、`verify-v5` 29/29）。`verify-v3` 里的 ffmpeg 段落缺工具时按 SKIP 计、不判失败，但仍会打印缺什么；`verify-v4`/`verify-v5` 用真实样本视频实测（自带自清理，不污染 state）。
 
 ## 八、HTTP 路由（`/reverse-recreate`）
 
