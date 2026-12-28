@@ -67,9 +67,11 @@ let srcCopy = path.join(TMP, 'src.mp4');
 let idSrc = null;
 {
   fs.copyFileSync(SRC, srcCopy);
-  const r = enrollVideo(srcCopy, { title: 'v5-源片', maxFrames: 30 });
+  // 不指定 maxFrames：让步长按文件体积自适应（小文件 0.5s）。这里若强行压到 30 帧，
+  // 步长会被顶到 2s，短片段查询就只剩 1/6 命中 —— 那验的是错配置，不是指纹能力。
+  const r = enrollVideo(srcCopy, { title: 'v5-源片' });
   ok(r.ok === true, '建档成功', r.note || '');
-  ok(r.frameCount >= 10, '抽到足够帧', `${r.frameCount} 帧 / 步长 ${r.stepSec}s`);
+  ok(r.frameCount >= 100, '抽到足够帧（自适应密采样）', `${r.frameCount} 帧 / 步长 ${r.stepSec}s`);
   ok(/^[0-9a-f]{16}$/.test(r.sha256 || ''), '返回文件级指纹前缀', r.sha256 || '—');
   idSrc = r.id;
   if (r.ok) madeIds.push(r.id);
