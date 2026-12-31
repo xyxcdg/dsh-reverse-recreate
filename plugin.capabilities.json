@@ -1,0 +1,214 @@
+{
+  "schema": "lpcf/1",
+  "id": "@local/reverse-recreate",
+  "name": "逆向复刻工坊",
+  "version": "1.0.0",
+  "layer": "host+client",
+  "summary": "对设计/剪辑/建模/文档/音乐等参考成品做全方位逆向拆解（宏观→中观→微观），生成 1:1 复刻规格与工程性生产方案（单 agent 任务 DAG）；含帧级/音频/图片/视频取证、认源与本地视觉检索、复刻配方与对拍验收，带侧栏档案面板与同源路由。",
+  "entry": {
+    "host": "./index.js",
+    "client": "./client.js"
+  },
+  "provides": {
+    "tools": [
+      "rr_schema",
+      "rr_project",
+      "rr_record",
+      "rr_spec",
+      "rr_plan",
+      "rr_probe",
+      "rr_doctor",
+      "rr_analyze",
+      "rr_trace",
+      "rr_deep",
+      "rr_identify",
+      "rr_edl",
+      "rr_delete",
+      "rr_image",
+      "rr_adobe",
+      "rr_audio",
+      "rr_shots",
+      "rr_match",
+      "rr_style",
+      "rr_batch",
+      "rr_vindex"
+    ],
+    "routes": [
+      "/reverse-recreate/api/status",
+      "/reverse-recreate/api/schema",
+      "/reverse-recreate/api/doctor",
+      "/reverse-recreate/api/projects",
+      "/reverse-recreate/api/refs",
+      "/reverse-recreate/api/project",
+      "/reverse-recreate/api/analyze",
+      "/reverse-recreate/api/job",
+      "/reverse-recreate/api/trash",
+      "/reverse-recreate/api/record",
+      "/reverse-recreate/api/set",
+      "/reverse-recreate/api/spec",
+      "/reverse-recreate/api/plan",
+      "/reverse-recreate/api/probe",
+      "/reverse-recreate/api/trace",
+      "/reverse-recreate/api/enroll",
+      "/reverse-recreate/api/ref-del",
+      "/reverse-recreate/api/deep",
+      "/reverse-recreate/api/identify",
+      "/reverse-recreate/api/edl",
+      "/reverse-recreate/api/image",
+      "/reverse-recreate/api/audio",
+      "/reverse-recreate/api/shots",
+      "/reverse-recreate/api/match",
+      "/reverse-recreate/api/style",
+      "/reverse-recreate/api/batch",
+      "/reverse-recreate/api/project-del",
+      "/reverse-recreate/api/vindex",
+      "/reverse-recreate/api/record-del"
+    ],
+    "panels": [
+      "逆向复刻工坊（侧栏 sidebar.panellist，id=reverse-recreate，order=41）"
+    ],
+    "actions": [
+      "rr_adobe:from-video",
+      "rr_adobe:steps",
+      "rr_adobe:jsx",
+      "rr_adobe:from-image",
+      "rr_analyze",
+      "rr_audio",
+      "rr_batch",
+      "rr_deep",
+      "rr_delete:project",
+      "rr_delete:record",
+      "rr_delete:list-trash",
+      "rr_delete:restore",
+      "rr_doctor",
+      "rr_edl",
+      "rr_identify:trace",
+      "rr_identify:enroll",
+      "rr_identify:list",
+      "rr_identify:delete",
+      "rr_identify:sources",
+      "rr_image:scan",
+      "rr_image:trace",
+      "rr_image:enroll",
+      "rr_image:list",
+      "rr_image:delete",
+      "rr_match:video",
+      "rr_match:image",
+      "rr_plan",
+      "rr_probe",
+      "rr_project:new",
+      "rr_project:list",
+      "rr_project:get",
+      "rr_project:set",
+      "rr_record",
+      "rr_schema",
+      "rr_shots",
+      "rr_spec",
+      "rr_style",
+      "rr_trace:trace",
+      "rr_trace:enroll",
+      "rr_trace:list",
+      "rr_trace:delete",
+      "rr_vindex:scan",
+      "rr_vindex:enroll",
+      "rr_vindex:query",
+      "rr_vindex:list",
+      "rr_vindex:delete"
+    ]
+  },
+  "capabilities": [
+    {
+      "id": "schema-record",
+      "title": "五类媒介+通用逆向清单（三层级维度）与项目档案增量记录/完整度打分",
+      "status": "stable",
+      "tools": [
+        "rr_schema",
+        "rr_project",
+        "rr_record"
+      ]
+    },
+    {
+      "id": "spec-plan",
+      "title": "1:1 复刻规格 Markdown 与工程性生产方案（角色→任务 DAG→单 agent 拓扑执行序）",
+      "status": "stable",
+      "tools": [
+        "rr_spec",
+        "rr_plan"
+      ]
+    },
+    {
+      "id": "media-forensics",
+      "title": "帧级深度取证、音频响度/节拍/卡点对齐、图片色彩质感指纹、ffprobe 取数、成片判类、镜头抽帧联系表、素材池价值体检",
+      "status": "stable",
+      "tools": [
+        "rr_deep",
+        "rr_audio",
+        "rr_image",
+        "rr_probe",
+        "rr_analyze",
+        "rr_shots",
+        "rr_batch"
+      ]
+    },
+    {
+      "id": "identify-trace",
+      "title": "认源与素材溯源：trace.moe/AniList、本地参考库指纹、ACRCloud/SauceNAO 可选、本地视觉检索索引 vindex",
+      "status": "beta",
+      "tools": [
+        "rr_identify",
+        "rr_trace",
+        "rr_vindex"
+      ]
+    },
+    {
+      "id": "recreate-delivery",
+      "title": "复刻配方与验收：EDL/ffmpeg/AE JSX/调色基准、Adobe 联动、风格档案、原片对拍机械评分",
+      "status": "stable",
+      "tools": [
+        "rr_edl",
+        "rr_adobe",
+        "rr_style",
+        "rr_match"
+      ]
+    },
+    {
+      "id": "toolchain-doctor",
+      "title": "外部工具链体检：按媒介给 READY / DEGRADED / BLOCKED + 缺失清单 + 安装命令",
+      "status": "stable",
+      "tools": [
+        "rr_doctor"
+      ]
+    },
+    {
+      "id": "delete-restore",
+      "title": "项目/记录删除只移入回收区（state/trash）可恢复，支持列出与按批次还原",
+      "status": "stable",
+      "tools": [
+        "rr_delete"
+      ]
+    },
+    {
+      "id": "panel-routes",
+      "title": "侧栏「逆向复刻工坊」档案面板 + 29 个同源 HTTP 端点（长任务异步作业 + 轮询 job）",
+      "status": "stable"
+    }
+  ],
+  "selftest": [
+    "node verify-core.mjs"
+  ],
+  "depends": {
+    "runtime": [
+      "node"
+    ],
+    "external": [
+      "ffmpeg / ffprobe（取证/抽帧/对拍）",
+      "Python（numpy/librosa 等，音频/画面分析）",
+      "Blender / After Effects / Premiere / LibreOffice（按需）",
+      "trace.moe / ACRCloud / SauceNAO（可选，在线认源）"
+    ]
+  },
+  "degrade": "resilientMount：任一工具或路由挂载失败只吞掉自己，绝不外抛；rr_doctor 按媒介给 READY/DEGRADED/BLOCKED 并附安装命令；缺 ffmpeg/ffprobe 时相关分析降级只出可得的项、取数容错不报错；在线识别缺 key 或超时则跳过并回落到本地参考库/可测声学特征；长活走异步 job 文件 + 子进程，失败落 job status=error，并发作业上限 4（超限 429）；写路由要求 X-RR: 1 头防 CSRF；Doctor 21 工具探测带 60s TTL 缓存与并发去重。",
+  "docs": [
+    "README.md"
+  ]
+}
