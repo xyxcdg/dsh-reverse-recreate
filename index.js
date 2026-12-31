@@ -1,7 +1,7 @@
 /**
  * 逆向复刻工坊 · 宿主入口（DSH 插件 host 半）
  *
- * - 向工具表注册 8 个工具（rr_schema / rr_project / rr_record / rr_spec / rr_plan / rr_probe / rr_doctor / rr_analyze）
+ * - 向工具表注册 core.js 的 22 个工具（rr_schema … rr_vindex / rr_audit）
  * - 向 webServer 注册 /reverse-recreate 前缀路由，供前端档案面板读写
  *
  * 设计纪律：
@@ -373,6 +373,13 @@ const GET_ROUTES = {
   '/api/job': (q) => readJobOutcome(q.id),
 
   '/api/trash': () => ({ status: 200, payload: { ok: true, list: api.listTrash() } }),
+
+  // 状态库只读审计（完整性体检 / SHA-256 清单指纹）：不写盘，不 spawn 外部进程
+  '/api/audit': (q) => {
+    const r = api.auditState({ op: q.op || 'check', scope: q.scope || 'all', detail: q.detail === '1' || q.detail === 'true' });
+    if (r && r.verdict === 'ERROR') return { status: 400, payload: { ok: false, error: r.error || 'audit 参数有误', report: r } };
+    return { status: 200, payload: { ok: true, report: r, text: api.renderAudit(r) } };
+  },
 };
 
 const POST_ROUTES = {

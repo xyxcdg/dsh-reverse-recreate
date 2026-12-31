@@ -41,7 +41,8 @@ console.log('\n[1] ACRCloud 签名');
 /* ---------------------------------------------------------------- 2. 工具面 */
 console.log('\n[2] 工具面与源状态');
 {
-  ok(core.toolDefinitions.length === 21, 'toolDefinitions = 21', 'got ' + core.toolDefinitions.length);
+  ok(core.toolDefinitions.length === 22, 'toolDefinitions = 22', 'got ' + core.toolDefinitions.length);
+  ok(core.toolDefinitions.some((x) => x.name === 'rr_audit'), 'rr_audit 已注册');
   const t = core.toolDefinitions.find((x) => x.name === 'rr_vindex');
   ok(!!t, 'rr_vindex 已注册');
   ok(!!t && t.parameters && !!t.parameters.properties && /enroll/.test(JSON.stringify(t.parameters.properties.op)), 'rr_vindex 参数含 enroll/query/list/delete');

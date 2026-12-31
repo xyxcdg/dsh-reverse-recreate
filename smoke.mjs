@@ -6,7 +6,8 @@ const ok = (c, m) => { if (c) pass++; else { fail++; fails.push(m); console.erro
 const host = await import('./index.js');
 ok(typeof host.apply === 'function', 'index.js 导出 apply 函数');
 const core = await import('./lib/core.js');
-ok(Array.isArray(core.toolDefinitions) && core.toolDefinitions.length === 21, 'toolDefinitions 有 21 个工具');
+ok(Array.isArray(core.toolDefinitions) && core.toolDefinitions.length === 22, 'toolDefinitions 有 22 个工具');
+ok(core.toolDefinitions.some((d) => d.name === 'rr_audit'), '工具存在：rr_audit');
 for (const n of ['rr_audio', 'rr_shots', 'rr_match', 'rr_style', 'rr_batch']) {
   ok(core.toolDefinitions.some((d) => d.name === n), '工具存在：' + n);
 }

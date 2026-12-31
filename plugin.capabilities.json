@@ -2,9 +2,9 @@
   "schema": "lpcf/1",
   "id": "@local/reverse-recreate",
   "name": "逆向复刻工坊",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "layer": "host+client",
-  "summary": "对设计/剪辑/建模/文档/音乐等参考成品做全方位逆向拆解（宏观→中观→微观），生成 1:1 复刻规格与工程性生产方案（单 agent 任务 DAG）；含帧级/音频/图片/视频取证、认源与本地视觉检索、复刻配方与对拍验收，带侧栏档案面板与同源路由。",
+  "summary": "对设计/剪辑/建模/文档/音乐等参考成品做全方位逆向拆解（宏观→中观→微观），生成 1:1 复刻规格与工程性生产方案（单 agent 任务 DAG）；含帧级/音频/图片/视频取证、认源与本地视觉检索、复刻配方与对拍验收，带侧栏档案面板与同源路由；含状态库只读审计（完整性体检 + SHA-256 清单指纹）。",
   "entry": {
     "host": "./index.js",
     "client": "./client.js"
@@ -31,7 +31,8 @@
       "rr_match",
       "rr_style",
       "rr_batch",
-      "rr_vindex"
+      "rr_vindex",
+      "rr_audit"
     ],
     "routes": [
       "/reverse-recreate/api/status",
@@ -62,7 +63,8 @@
       "/reverse-recreate/api/batch",
       "/reverse-recreate/api/project-del",
       "/reverse-recreate/api/vindex",
-      "/reverse-recreate/api/record-del"
+      "/reverse-recreate/api/record-del",
+      "/reverse-recreate/api/audit"
     ],
     "panels": [
       "逆向复刻工坊（侧栏 sidebar.panellist，id=reverse-recreate，order=41）"
@@ -113,7 +115,9 @@
       "rr_vindex:enroll",
       "rr_vindex:query",
       "rr_vindex:list",
-      "rr_vindex:delete"
+      "rr_vindex:delete",
+      "rr_audit:check",
+      "rr_audit:digest"
     ]
   },
   "capabilities": [
@@ -188,13 +192,22 @@
       ]
     },
     {
+      "id": "state-audit",
+      "title": "状态库只读审计（rr_audit）：项目档案/视觉索引/图片库/参考库/作业/回收区的完整性体检（坏 JSON、id 不一致、缺明细/孤儿分片、孤儿产物、残留 tmp、僵尸作业、未知维度）与可复现 SHA-256 清单指纹（整体+分区）；零写盘、零外部进程、可 env 隔离离线自测",
+      "status": "stable",
+      "tools": [
+        "rr_audit"
+      ]
+    },
+    {
       "id": "panel-routes",
-      "title": "侧栏「逆向复刻工坊」档案面板 + 29 个同源 HTTP 端点（长任务异步作业 + 轮询 job）",
+      "title": "侧栏「逆向复刻工坊」档案面板 + 30 个同源 HTTP 端点（长任务异步作业 + 轮询 job）",
       "status": "stable"
     }
   ],
   "selftest": [
-    "node verify-core.mjs"
+    "node verify-core.mjs",
+    "node verify-audit.mjs"
   ],
   "depends": {
     "runtime": [

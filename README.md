@@ -1,5 +1,7 @@
 # 逆向复刻工坊（@local/reverse-recreate）
 
+> 当前版本 **1.1.0**（LPCF 第四轮增量：新增 `rr_audit` 状态库只读审计 + `GET /api/audit`；22 工具 / 30 路由 / 9 能力）。
+
 把任意**创意成品**（设计稿 / 剪辑成片 / 三维模型 / 文档排版 / 音乐）从零开始**全方位逆向拆解**，产出一份 **1:1 复刻规格**与一份**工程性生产方案**——后者把「人类团队」的角色分工翻译成**单个 agent 可独立执行的拓扑任务 DAG**。
 
 它不给「差不多像」的模糊描述，而是给**可填、可核、可验收**的维度档案：每个媒介拆成 3 个层级 × N 个维度，核心维度填满才允许出规格，缺什么一目了然。
@@ -14,7 +16,7 @@
 | 项目经理（排期、分工、验收） | `rr_plan` 生成阶段 + 任务 DAG + 单 agent 执行序 + 里程碑验收 |
 | 交付规格书 | `rr_spec` 输出 1:1 复刻规格 Markdown |
 
-## 二、二十一个工具（v2 新增 6 个，v3 新增 5 个，v4 新增 1 个）
+## 二、二十二个工具（v2 新增 6 个，v3 新增 5 个，v4 新增 1 个，v1.1.0 新增 1 个）
 
 ### 原有 9 个（v1）
 
@@ -56,6 +58,15 @@
 | 工具 | 作用 | 关键参数 |
 | --- | --- | --- |
 | `rr_vindex` | **本地视觉检索索引 + 全级别指纹**（认真人电影/电视剧/游戏CG/二创的画面出处，**零 key、完全离线**）。三级匹配：①**文件级**——整文件 SHA-256（分块读，单文件上限 20GB）完全一致直接判「同一文件」，置信度 1.0；②**帧级**——每帧 pHash/dHash/aHash，抽帧步长按体积分档（>1GB 2s / >200MB 1s / 其余 0.5s，长片再按 600 帧上限自动放宽），查询时全库汉明近邻 + 多帧投票得出「作品 + 时间偏移 + 命中率 + 置信度」，偏移只用强命中（汉明 ≤10）计算、自动判混剪；③**元数据级**——宽高/帧率/时长/字节数/mtime 一并入库。`op=scan` 一次扫整个素材目录把**全部源片**建档（size+mtime 与指纹版本都未变才跳过、只缺文件级指纹时只补哈希不重抽帧、单文件失败不中断）；`op=enroll` 建单个；`op=query` 三级匹配；`op=list`/`op=delete` 管理。黑场/纯色/淡出帧自动跳过（否则撞图） | `op`=scan\|enroll\|query\|list\|delete，`dir` `file` `title` `samples` `maxDist` `exact` `recursive` `max` `skipExisting` `project` |
+
+### v1.1.0 新增 1 个（状态库只读审计）
+
+| 工具 | 作用 | 关键参数 |
+| --- | --- | --- |
+| `rr_audit` | **状态库只读审计**（零写盘、零 spawn、纯离线）：`op=check`（默认）扫 `state/` 下项目档案/视觉索引/图片库/参考库/作业/回收区/日志，报损坏 JSON、id 不一致、索引缺明细/孤儿分片、项目孤儿产物、残留 `.tmp-*`、僵尸 running 作业、未知维度/置信度等，按 error/warn 分级并给 `PASS/WARN/FAIL`；`op=digest` 对状态树逐文件 SHA-256 生成可复现清单指纹（整体 + 分区 digest，`detail=true` 列明细），用来证明操作前后数据一字未改。`scope` 可缩到 projects\|vindex\|images\|refs\|jobs\|trash\|logs；`stateDir`（或环境变量 `RR_STATE_DIR`）可指向临时夹具做隔离自测；对应 `GET /api/audit` | `op`=check\|digest，`scope`，`stateDir`，`detail` |
+
+- 只读保证：不 mkdir、不写文件、不删文件、不 spawn 外部进程、不联网；不调用会自愈写盘的 `listVindex` / `ensureImageLib` 之类老函数（缺 `index.json` 只报 `vindex-index-missing`，缺 `images.json` 按空库计、不创建）。
+- 发现码：error —— `invalid-json` `project-shape` `project-id-mismatch` `vindex-index-missing` `vindex-index-invalid` `vindex-index-shape` `vindex-entry-shape` `vindex-bad-id` `vindex-duplicate-id` `vindex-missing-detail` `vindex-detail-shape` `vindex-id-mismatch` `vindex-frames-missing` `images-shape` `ref-shape` `job-shape`；warn —— `leftover-tmp` `project-bad-filename` `project-unknown-medium` `project-intake-missing` `project-unknown-dim` `project-record-shape` `project-unknown-confidence` `project-orphan-artifact` `vindex-bad-sha256` `vindex-frame-count-mismatch` `vindex-orphan-detail` `images-record-shape` `images-duplicate-id` `ref-missing-id` `ref-duplicate-id` `job-id-mismatch` `job-bad-status` `job-stale-running` `trash-empty-batch` `trash-loose-entry`；提示（不计入判定）—— `state-missing` `unknown-entry` `job-expired` `vindex-source-missing` `images-source-missing` `refs-source-missing` 等。
 
 ### 常用配合链路
 
@@ -174,13 +185,14 @@ v2 / v3 各补一个自检：
 node verify-v2.mjs          # 帧级取证/认源源表/1:1复刻配方/删除恢复/图片取证/Adobe配方
 node verify-v3.mjs          # 音频取证/关键帧导出/对拍验收/风格档案/素材池体检（全部真文件真跑）
 node verify-v5.mjs          # 全级别指纹：文件级 SHA-256 / 同字节不同路径 / 裁剪重编码帧级定位 / 批量建档幂等
+node verify-audit.mjs       # rr_audit 状态库只读审计：check 全码命中 / digest / tool+路由 / 夹具与生产 state 哈希前后一致 / 版本与数量一致（os.tmpdir + RR_STATE_DIR 隔离）
 ```
 
 八套全绿（当前 `verify-core` 457/457、`smoke` 141/141、`verify-routes` 37/37、`verify-guard` 10/10、`verify-v2` 52/52、`verify-v3` 54/54、`verify-v4` 42/42、`verify-v5` 29/29）。`verify-v3` 里的 ffmpeg 段落缺工具时按 SKIP 计、不判失败，但仍会打印缺什么；`verify-v4`/`verify-v5` 用真实样本视频实测（自带自清理，不污染 state）。
 
-## 八、HTTP 路由（`/reverse-recreate`）
+## 八、HTTP 路由（`/reverse-recreate`，30 个唯一端点：GET 10 + POST 23，其中 3 条路径 GET/POST 同名）
 
-只读（GET）：`/api/status`（含 `mountState` 挂载自检：tools 数量 / routes 是否注册）、`/api/schema`、`/api/doctor`（可带 `?medium=` 取单媒介切片与安装命令；**探测结果带 60s TTL 缓存 + 并发去重**，因为 `detectAll()` 要逐个 spawn 外部工具、耗时数秒，不能每次请求都重跑）、`/api/projects`、`/api/project?id=`、`/api/analyze?path=`（**异步**，见下）、`/api/job?id=`（轮询作业结果）。
+只读（GET）：`/api/status`（含 `mountState` 挂载自检：tools 数量 / routes 是否注册）、`/api/schema`、`/api/doctor`（可带 `?medium=` 取单媒介切片与安装命令；**探测结果带 60s TTL 缓存 + 并发去重**，因为 `detectAll()` 要逐个 spawn 外部工具、耗时数秒，不能每次请求都重跑）、`/api/projects`、`/api/project?id=`、`/api/analyze?path=`（**异步**，见下）、`/api/job?id=`（轮询作业结果）、`/api/audit`（v1.1.0：状态库只读审计，`?op=check|digest&scope=all|projects|vindex|images|refs|jobs|trash|logs&detail=1`，返回 `{ok, report, text}`）。
 
 写操作（POST，需请求头 `X-RR: 1` 防 CSRF）：`/api/project`、`/api/record`（返回 `recorded`/`unknown`/`skipped`）、`/api/set`、`/api/spec`、`/api/plan`、`/api/probe`、`/api/analyze`。
 
